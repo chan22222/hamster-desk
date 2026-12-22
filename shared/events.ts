@@ -102,10 +102,38 @@ export interface UsageWindows {
   ts: number
   fiveHour: RateWindow | null
   sevenDay: RateWindow | null
-  /** per-model weekly windows, keyed by the name the server gives the bucket (`Fable`, `Opus`, `Sonnet`) */
+  /** per-model weekly windows, keyed by the name the server gives the bucket (`Fable`) */
   models: Record<string, RateWindow>
   /** 'max' | 'pro' | … as the CLI reports it; null when the account is not a subscription */
   subscription: string | null
+}
+
+/** One model an account can pick, as the CLI's own `/model` picker lists it (electron/model-catalog.ts). */
+export interface ModelInfo {
+  /** what `/model <value>` is given: a family alias (`opus`) or, for an older generation, a full id */
+  value: string
+  /** the id `value` resolves to today — what the transcript and the status line then report */
+  id: string
+  /** the CLI's display name: `Opus 5.6` */
+  label: string
+  /** the CLI's one-line description, in English; the UI translates the sentences it knows (`session.modelHints`) */
+  description: string
+  /** the levels `/effort` takes on this model, lowest first; empty = it has none */
+  efforts: string[]
+  /** an older generation, which the CLI folds away behind "more models" */
+  older: boolean
+}
+
+/** What one account's Claude Code answered when asked for its models. */
+export interface ModelCatalog {
+  profileId: string
+  ts: number
+  /** the Claude Code that answered */
+  cliVersion: string | null
+  /** the id the CLI's `default` choice resolves to for this account */
+  defaultId: string | null
+  /** in the CLI's own order */
+  models: ModelInfo[]
 }
 
 /** One account's "start the next 5-hour window as soon as the last one ends" (electron/five-hour.ts). */
@@ -140,12 +168,22 @@ export const DELEGATION_PRESETS: { id: DelegationPreset }[] = [{ id: 'when-neede
  * What the sub-agents run with — the Agent tool's `model` and `effort` options, which the block
  * spells out for Claude. `inherit` adds no line (the CLI's own default: the main session's). `lower`
  * is one family below the main model; the CLI has no word for that, so the block lists the mapping
- * itself. The four fixed ones are the family aliases the session bar offers (src/session/models.ts).
+ * itself. Anything else is a family alias out of the model catalog (`opus`, `haiku`, …).
  */
-export type DelegationModel = 'inherit' | 'lower' | 'fable' | 'opus' | 'sonnet' | 'haiku'
-export const DELEGATION_MODELS: readonly DelegationModel[] = ['inherit', 'lower', 'fable', 'opus', 'sonnet', 'haiku']
-/** `inherit` or one of EFFORT_LEVELS (below) */
+export type DelegationModel = 'inherit' | 'lower' | (string & {})
+/** `inherit` or a level out of the model catalog */
 export type DelegationEffort = 'inherit' | EffortLevel
+/**
+ * The families from most to least capable. The one thing about models the CLI does not say — its
+ * list is in menu order — and "one tier below" needs it. Names no version: a new generation of a
+ * family changes nothing here, and a family the CLI does not offer is left out (`tierLadder`).
+ */
+const MODEL_TIERS: readonly string[] = ['fable', 'opus', 'sonnet', 'haiku']
+/** `[['fable','opus'], ['opus','sonnet'], …]` over the aliases on offer; every known family while nothing is known */
+export function tierLadder(aliases: readonly string[]): [from: string, to: string][] {
+  const on = aliases.length ? MODEL_TIERS.filter((t) => aliases.includes(t)) : MODEL_TIERS
+  return on.slice(1).map((to, i) => [on[i], to])
+}
 export interface DelegationConfig {
   on: boolean
   preset: DelegationPreset
@@ -161,8 +199,10 @@ export interface DelegationState {
   accounts: Record<string, { state: DelegationFileState; file: string; error: string | null }>
 }
 
-export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
-export const EFFORT_LEVELS: EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max']
+/** a word `/effort` takes; which ones there are is the model's business (`ModelInfo.efforts`) */
+export type EffortLevel = string
+/** what to offer while no Claude Code has said yet which levels its models take */
+export const FALLBACK_EFFORTS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
 export interface VersionInfo {
   current: string | null
@@ -245,6 +285,8 @@ export type DeskEvent =
   | ({ kind: 'status' } & StatusSnapshot)
   /** the CLI's usage query for one account (per-model weekly windows included) */
   | ({ kind: 'usage_windows' } & UsageWindows)
+  /** the models one account can pick, as its Claude Code lists them */
+  | ({ kind: 'models' } & ModelCatalog)
   | ({ kind: 'version' } & VersionInfo)
   | ({ kind: 'app_update' } & AppUpdateInfo)
   // from the embedded terminal (heuristic on pty output)
@@ -421,8 +463,34 @@ export interface GitDiff {
   text: string
   /** the diff was longer than the cap and the text is cut */
   truncated: boolean
-  /** the file is not in git yet, so there is nothing to diff */
+  /** the file is not in git yet: `gitDiff` has nothing to diff, `gitReview` gives all of it as added */
   untracked: boolean
+  error: string | null
+}
+
+/** One uncommitted file, staged and unstaged together: what it is now against `HEAD`. */
+export interface GitChange {
+  /** relative to the repo root, with forward slashes; an untracked repository inside this one is one entry, its folder */
+  path: string
+  /** the old path of a rename */
+  from: string | null
+  status: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflict'
+  /**
+   * lines; null when they were not counted: a binary file, an untracked one that is too big to be read
+   * just for that or lies behind a link out of the repository, a version git does not have here
+   */
+  added: number | null
+  removed: number | null
+}
+
+export interface GitChanges {
+  repo: boolean
+  /** the top folder of the repository, as git prints it (forward slashes on Windows too); '' outside one */
+  root: string
+  /** sorted by path */
+  files: GitChange[]
+  /** there are more than `files` holds; untracked ones are left out first */
+  truncated: boolean
   error: string | null
 }
 

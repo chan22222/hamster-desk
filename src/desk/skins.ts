@@ -1,6 +1,6 @@
-// Model-dependent looks. New model ids get a sensible skin without a code change: the family is
-// matched by substring, the generation is read from the id for the badge, and an unknown family
-// falls back to a fur colour derived from the id's hash.
+// Model-dependent looks. New model ids get a sensible skin without a code change: the look is
+// matched by family, the name is read out of the id itself — so it is right for any generation and
+// any family — and an unknown family falls back to a fur colour derived from the id's hash.
 /** Head-mounted extras a model's skin can wear. */
 export type Accessory = 'glasses' | 'beret' | 'headphones' | 'leaf'
 
@@ -31,11 +31,18 @@ function hashHue(s: string): number {
   return h % 360
 }
 
-function generationOf(id: string): string {
-  // claude-fable-5-1 → 5.1, claude-opus-5 → 5, claude-haiku-4-5-20251001 → 4.5
-  const m = id.match(/(?:fable|mythos|opus|sonnet|haiku)-(\d+)(?:-(\d+))?/i)
-  if (!m) return ''
-  return m[2] && m[2].length <= 2 ? `${m[1]}.${m[2]}` : m[1]
+/**
+ * The name an id spells: claude-opus-5-6 → Opus 5.6, claude-opus-5 → Opus 5,
+ * claude-haiku-4-5-20251001 → Haiku 4.5 (eight digits are a date, not a version), and the order
+ * ids had before that, claude-3-5-sonnet-20241022 → Sonnet 3.5. null when it spells none. Only for
+ * a model the CLI's own list does not name (src/session/models.ts `modelLabel`).
+ */
+function nameOf(id: string): string | null {
+  const now = id.match(/claude-([a-z]+)-(\d{1,2})(?!\d)(?:-(\d{1,2})(?!\d))?/i)
+  const old = now ? null : id.match(/claude-(\d{1,2})(?:-(\d{1,2}))?-([a-z]+)/i)
+  const [family, major, minor] = now ? [now[1], now[2], now[3]] : old ? [old[3], old[1], old[2]] : []
+  if (!family) return null
+  return `${family[0].toUpperCase()}${family.slice(1).toLowerCase()} ${major}${minor ? `.${minor}` : ''}`
 }
 
 const cache = new Map<string, Skin>()
@@ -47,15 +54,14 @@ export function modelSkin(modelId: string | null): Skin {
   let skin: Skin
   const fam = FAMILIES.find((f) => f.re.test(id))
   if (fam) {
-    const gen = generationOf(id)
-    skin = { family: fam.family, label: gen ? `${fam.family} ${gen}` : fam.family, colors: fam.colors, accessory: fam.accessory, badge: fam.badge }
+    skin = { family: fam.family, label: nameOf(id) ?? fam.family, colors: fam.colors, accessory: fam.accessory, badge: fam.badge }
   } else if (!id) {
     skin = { family: '', label: '', colors: {}, accessory: 'none', badge: '#7f88a8' }
   } else {
     const hue = hashHue(id)
     skin = {
       family: id,
-      label: id.replace(/^claude-/, '').slice(0, 18),
+      label: (nameOf(id) ?? id.replace(/^claude-/, '')).slice(0, 18),
       colors: { f: `hsl(${hue} 55% 78%)`, d: `hsl(${hue} 50% 55%)` },
       accessory: 'none',
       badge: `hsl(${hue} 60% 70%)`,

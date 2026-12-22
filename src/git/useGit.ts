@@ -33,10 +33,16 @@ export function useGit(cwd: string, active: boolean): GitInfo | null {
     }
     read()
     if (!active) return () => { alive = false }
-    const timer = setInterval(read, POLL_MS)
+    // nobody reads a chip in a window that is minimised or covered; it is read again on coming back
+    const poll = (): void => {
+      if (!document.hidden) read()
+    }
+    const timer = setInterval(poll, POLL_MS)
+    document.addEventListener('visibilitychange', poll)
     return () => {
       alive = false
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', poll)
     }
   }, [cwd, active, setGit])
 

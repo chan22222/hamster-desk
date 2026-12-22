@@ -2,19 +2,25 @@
 // office layout can be checked without spending tokens. Enabled with HAMSTER_PREFS='{"demoAgents":6}'.
 import type { DeskEvent } from '@shared/events'
 import { useDesk, type FeedItem, type FeedKind } from '../store'
+import { pickCatalog, splitModels } from '../session/models'
 
 const TYPES = ['Explore', 'Plan', 'general-purpose', 'claude-code-guide', 'claude', 'agent']
-const MODELS = ['claude-haiku-4-5-20251001', 'claude-opus-5', 'claude-sonnet-5', 'claude-fable-5-1', 'claude-opus-5', 'claude-newmodel-7']
+/** the models this machine's Claude Code lists, and one no list knows for the fallback skin; bare family names where nothing was ever asked (the studio preview has no main process) */
+const demoModels = (): string[] => {
+  const listed = splitModels(pickCatalog(useDesk.getState().modelsByProfile, null)).current.map((m) => m.id)
+  return [...(listed.length ? listed : ['opus', 'fable', 'sonnet', 'haiku']), 'claude-newmodel-7']
+}
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'high', 'medium']
 const DESCS = ['워커 구조 조사', '구현 계획 수립', '테스트 실행', 'CLI 문서 확인', '리팩터 초안', '벤치마크']
 
 export function seedStudioDemo(apply: (e: DeskEvent) => void, count: number): void {
   const sid = 'studio-preview', ts = Date.now()
+  const models = demoModels()
   apply({ kind: 'session', sessionId: sid, pid: 0, cwd: 'Hamster Desk / Studio', name: '햄스터 스튜디오', status: 'busy', startedAt: ts, updatedAt: ts, version: 'preview', sessionKind: 'replay', mine: false, ptyId: null, transcriptPath: null })
-  apply({ kind: 'model', sessionId: sid, agentId: null, model: 'claude-fable-5-1', effort: 'high', ts })
+  apply({ kind: 'model', sessionId: sid, agentId: null, model: models[0], effort: 'high', ts })
   for (let i = 0; i < count - 1; i++) {
     apply({ kind: 'agent_start', sessionId: sid, agentId: `studio-${i}`, agentType: TYPES[i % TYPES.length], description: DESCS[i % DESCS.length], toolUseId: null, depth: 1, background: false, ts })
-    apply({ kind: 'model', sessionId: sid, agentId: `studio-${i}`, model: MODELS[i % MODELS.length], effort: EFFORTS[i % EFFORTS.length], ts })
+    apply({ kind: 'model', sessionId: sid, agentId: `studio-${i}`, model: models[i % models.length], effort: EFFORTS[i % EFFORTS.length], ts })
   }
   // Two hamsters start with a small feed so a screenshot taken right away shows the stack,
   // including a merged row (`×3`) — rows time out on their own from here on.
@@ -31,7 +37,7 @@ export function seedStudioDemo(apply: (e: DeskEvent) => void, count: number): vo
   useDesk.setState(s => ({
     // autoCam is forced on (in memory only) so the preview looks the same however the last
     // capture run left the saved preference
-    prefs: { ...s.prefs, deskH: 520, showLog: false, showSidebar: false, autoCam: true },
+    prefs: { ...s.prefs, deskH: 520, showSidebar: false, autoCam: true },
     sessions: { ...s.sessions, [sid]: { ...s.sessions[sid], title: '작은 동료들과, 함께 만드는 하루', hamsters: Object.fromEntries(Object.entries(s.sessions[sid].hamsters).map(([id, h], i) => [id, {
       ...h,
       state: (['writing', 'reading', 'thinking', 'idle', 'running', 'waiting'] as const)[i % 6],
@@ -57,11 +63,12 @@ export function startDemo(apply: (e: DeskEvent) => void, n: number): () => void 
     window.clearInterval(tickWait)
     const sid = s.info.sessionId
     const now = Date.now()
+    const models = demoModels()
     for (let i = 0; i < n; i++) {
       const id = `demo-${i}`
       window.setTimeout(() => {
         apply({ kind: 'agent_start', sessionId: sid, agentId: id, agentType: TYPES[i % TYPES.length], description: DESCS[i % DESCS.length], toolUseId: null, depth: 1, background: i % 2 === 0, ts: now })
-        apply({ kind: 'model', sessionId: sid, agentId: id, model: MODELS[i % MODELS.length], effort: EFFORTS[i % EFFORTS.length], ts: now })
+        apply({ kind: 'model', sessionId: sid, agentId: id, model: models[i % models.length], effort: EFFORTS[i % EFFORTS.length], ts: now })
       }, 400 * i)
     }
     // keep them busy with a rotating set of activities

@@ -16,6 +16,22 @@ export const TERM_MIN = { w: 360, h: 180 }
 export const STUDIO_FLOOR = { w: 200, h: 120 }
 export const SPLITTER = 8
 
+/** the review panel on the right of the terminal: the drag range and the double-click default */
+export const REVIEW_W = { min: 320, max: 1100, def: 460 }
+/** what the terminal keeps beside the review panel while there is room: 60 columns at 13px */
+export const REVIEW_TERM = 480
+
+/**
+ * The review panel's width on screen. `room` is what the window leaves once the sidebar (and a
+ * studio standing beside the terminal) has its own. The saved width is a wish, as the studio's is.
+ * `cover`: panel and terminal do not both fit, so the panel lies over the terminal instead.
+ */
+export function reviewSize(saved: number, room: number): { w: number; cover: boolean } {
+  if (room < REVIEW_W.min + TERM_MIN.w) return { w: room, cover: true }
+  const most = Math.max(REVIEW_W.min, Math.min(REVIEW_W.max, room - REVIEW_TERM))
+  return { w: Math.max(REVIEW_W.min, Math.min(saved, most)), cover: false }
+}
+
 type Axis = 'w' | 'h'
 
 /** How much of a column `col` px long the studio may take — Infinity while unmeasured (0). */

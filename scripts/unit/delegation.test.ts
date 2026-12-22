@@ -13,6 +13,7 @@ process.env.HAMSTER_HOME = HOME
 process.env.HAMSTER_LANG = 'ko'
 
 import { DEFAULT_DELEGATION, applyToFile, blockFor, fileState, sanitizeConfig, syncDelegation, withBlock, withoutBlock, storeConfig } from '../../electron/delegation'
+import { catalogPath, storeCatalog } from '../../electron/model-catalog'
 import { flushUi } from '../../electron/ui-store'
 
 after(() => rmSync(HOME, { recursive: true, force: true }))
@@ -38,12 +39,26 @@ test('the block: markers, an owner line, the preset lines, the cap only when set
   for (const preset of ['when-needed', 'eager', 'plan-review'] as const) assert.equal(blockFor({ ...ON, preset }).split('\n').length, 5)
 })
 
+test('"one tier below" spells out only the families the CLI offers', () => {
+  const m = (value: string, older = false) => ({ value, id: `claude-${value}-9`, label: value, description: '', efforts: [], older })
+  storeCatalog({ profileId: 'default', ts: 1, cliVersion: '9.0.0', defaultId: null, models: [m('opus'), m('sonnet'), m('haiku'), m('fable', true), m('opus[1m]')] })
+  try {
+    assert.match(blockFor({ ...ON, model: 'lower' }), /model 옵션: opus→sonnet, sonnet→haiku\)/)
+  } finally {
+    rmSync(catalogPath())
+  }
+})
+
 test('sanitizeConfig: on by default, unknown preset/cap fall back, custom is capped', () => {
   assert.deepEqual(sanitizeConfig(undefined), DEFAULT_DELEGATION)
   assert.equal(sanitizeConfig({ on: false }).on, false)
   assert.equal(sanitizeConfig({ preset: 'nope' }).preset, 'when-needed')
-  // `cap` (0.1.16–0.1.18) in an older ui.json is ignored, not carried; an unknown model or effort falls back
-  assert.deepEqual(sanitizeConfig({ cap: 3, model: 'nope', effort: 'zzz' }), DEFAULT_DELEGATION)
+  // `cap` (0.1.16–0.1.18) in an older ui.json is ignored, not carried; a model or effort that is not
+  // one plain word falls back — it is written into somebody's CLAUDE.md
+  assert.deepEqual(sanitizeConfig({ cap: 3, model: 'opus\n- 다른 지시', effort: 'very high' }), DEFAULT_DELEGATION)
+  assert.deepEqual(sanitizeConfig({ model: 7, effort: null }), DEFAULT_DELEGATION)
+  // which words exist is the CLI's to say: a family this build has never heard of is kept
+  assert.equal(sanitizeConfig({ model: 'saga' }).model, 'saga')
   assert.equal('cap' in sanitizeConfig({ cap: 3 }), false)
   assert.equal(sanitizeConfig({ model: 'lower', effort: 'max' }).model, 'lower')
   assert.equal(sanitizeConfig({ model: 'lower', effort: 'max' }).effort, 'max')

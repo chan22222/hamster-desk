@@ -1,48 +1,83 @@
-// The models the session bar offers. `/model` takes a full id or an alias, and an alias means
-// "the newest model of that family", so the bar offers the family aliases and lets Claude Code
-// resolve them — a new generation then needs no change here.
+// What the UI knows about models — all of it out of the catalog the installed Claude Code gave
+// (electron/model-catalog.ts): which ones there are, what they are called, in what order, which
+// effort levels each takes. There is no list of models in this app. There was one until 0.1.23,
+// copied out of a CLI binary, and it named the wrong generation as soon as the next one came out.
 //
-// Read from the CLI itself (2.1.278, `grep -a` on the binary), not from memory. It accepts
-// `sonnet · opus · haiku · fable · best · sonnet[1m] · opus[1m] · fable[1m] · opusplan`, and its
-// `latest_per_family` table says what each family resolves to today. Three are left out on purpose:
-//   - `best` is whatever the account tier's default is (fable today); the bar could not tell
-//     "default" from "fable" when ticking the current one.
-//   - the `[1m]` variants are entitlement-gated — the CLI checks the account before offering them.
-//   - `opusplan` is a mode, not a model (Opus while planning, Sonnet otherwise): the transcript and
-//     the status line report the model actually used, so a tick on it could never be honest.
-// `/model opusplan` typed in the terminal still works.
-//
-// The one-line description of each family (the CLI's own `/model` picker wording) is worded by the
-// UI in its language: `ui().session.modelHints[alias]` (shared/i18n), read where the menu renders.
+// The CLI's one-line descriptions are English; `ui().session.modelHints` (shared/i18n) holds
+// translations keyed by the sentence itself, and a sentence it does not know is shown as it came.
 
-export type ModelAlias = 'fable' | 'opus' | 'sonnet' | 'haiku'
-
-export interface ModelChoice {
-  /** what `/model <alias>` is given; also the key of its hint in `session.modelHints` */
-  alias: ModelAlias
-  /**
-   * The id the alias resolves to in Claude Code 2.1.278 (`latest_per_family`). The bar shows this
-   * one the moment the user picks it, until the transcript or the status line reports what the CLI
-   * really switched to — an org restriction can make that a different model.
-   */
-  id: string
-}
-
-export const MODEL_CHOICES: ModelChoice[] = [
-  { alias: 'fable', id: 'claude-fable-5-1' },
-  { alias: 'opus', id: 'claude-opus-5' },
-  { alias: 'sonnet', id: 'claude-sonnet-5' },
-  { alias: 'haiku', id: 'claude-haiku-4-5' },
-]
+import { FALLBACK_EFFORTS, type EffortLevel, type ModelCatalog, type ModelInfo } from '@shared/events'
+import { modelSkin } from '../desk/skins'
+import { resolveProfileId, useDesk } from '../store'
 
 /**
- * The alias a model id belongs to, decided the way the CLI decides it (the family name the id
- * contains), so a dated id (`claude-haiku-4-5-20251001`) and an older generation (`claude-opus-4-8`)
- * both tick their family. Null for an id outside the four families — `claude-mythos-5-1` wears the
- * Fable skin (skins.ts) but is not what `/model fable` would give.
+ * An id without what does not make it another model: the release date on it
+ * (`claude-haiku-4-5-20251001`), a `[1m]` context variant, the case.
  */
-export function modelAliasOf(modelId: string | null): ModelAlias | null {
-  if (!modelId) return null
-  const id = modelId.toLowerCase()
-  return MODEL_CHOICES.find((c) => id.includes(c.alias))?.alias ?? null
+function bareId(id: string): string {
+  return id
+    .toLowerCase()
+    .replace(/\[[^\]]*\]$/, '')
+    .replace(/-\d{8}$/, '')
+}
+
+/** The catalog's row for a model id as the transcript or the status line reports it. Exactly that model, never just its family. */
+export function modelInfoOf(catalog: ModelCatalog | null, modelId: string | null): ModelInfo | null {
+  if (!catalog || !modelId) return null
+  const id = bareId(modelId)
+  return catalog.models.find((m) => bareId(m.id) === id) ?? null
+}
+
+/** What to call a model: the CLI's name for it, else the one its id spells (src/desk/skins.ts). '' for no model. */
+export function modelLabel(catalog: ModelCatalog | null, modelId: string | null): string {
+  return modelInfoOf(catalog, modelId)?.label ?? modelSkin(modelId).label
+}
+
+/** The models of today and the older generations, each in the CLI's order. */
+export function splitModels(catalog: ModelCatalog | null): { current: ModelInfo[]; older: ModelInfo[] } {
+  const all = catalog?.models ?? []
+  return { current: all.filter((m) => !m.older), older: all.filter((m) => m.older) }
+}
+
+/** Every level any model of the catalog takes, lowest first: the longest list, plus whatever only another one has. */
+export function allEfforts(catalog: ModelCatalog | null): readonly EffortLevel[] {
+  const lists = (catalog?.models ?? []).map((m) => m.efforts).sort((a, b) => b.length - a.length)
+  const all = [...new Set(lists.flat())]
+  return all.length ? all : FALLBACK_EFFORTS
+}
+
+/**
+ * The levels `/effort` takes on this model — none for one that has no effort setting. A model the
+ * catalog does not list (an organisation's own, one newer than the catalog) is offered them all:
+ * the CLI turns down what it cannot use.
+ */
+export function effortsOf(catalog: ModelCatalog | null, modelId: string | null): readonly EffortLevel[] {
+  return modelInfoOf(catalog, modelId)?.efforts ?? allEfforts(catalog)
+}
+
+/** `Opus 5.6 · high`: the name and, when the model has an effort setting at all, the level it runs at */
+export function modelAndEffort(catalog: ModelCatalog | null, modelId: string | null, effort: string | null): string[] {
+  const level = effortsOf(catalog, modelId).length > 0 ? effort : null
+  return [modelLabel(catalog, modelId), level].filter((s): s is string => !!s)
+}
+
+/** `200000` → `200k`, `1000000` → `1M`; the window size is a round number and the exact digits help nobody. */
+export function windowSize(n: number | null | undefined): string {
+  if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return ''
+  if (n >= 999_500) return `${Number((n / 1_000_000).toFixed(1))}M`
+  return n >= 1000 ? `${Math.round(n / 1000)}k` : String(Math.round(n))
+}
+
+/**
+ * The catalog to go by for an account: its own — a plan or an organisation can leave models out —
+ * or, until that account has been asked, the newest one any other account got from the same CLI.
+ */
+export function pickCatalog(byProfile: Record<string, ModelCatalog>, profileId: string | null): ModelCatalog | null {
+  const own = profileId === null ? undefined : byProfile[profileId]
+  if (own) return own
+  return Object.values(byProfile).reduce<ModelCatalog | null>((best, c) => (!best || c.ts > best.ts ? c : best), null)
+}
+
+export function useModelCatalog(profileId: string | null | undefined): ModelCatalog | null {
+  return useDesk((s) => pickCatalog(s.modelsByProfile, profileId ? resolveProfileId(profileId) : null))
 }

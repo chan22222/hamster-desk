@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { H_OFFICE, OFFICE, OFFICE_TILE, T, advanceWalker, makeWalker, reconcileSeats, tileToWorld, walkTo } from '../src/desk/office-world'
-import { FEED_LINE_PX, FRAME_MAX_SCALE, FRAME_MIN_SCALE, FRAME_PAD, HEADER_PAD, autoFrameCamera, basisOf, createCamera, feedLines, feedTopY, focusCamera, frameCamera, frameHeadPad, frameSubject, groundHit, feedAnchorY, overviewCamera, worldToScreen, zoomCamera } from '../src/desk/office-camera'
+import { FEED_LINE_PX, FRAME_MAX_SCALE, FRAME_MIN_SCALE, FRAME_PAD, HEADER_PAD, autoFrameCamera, basisOf, compactFrameCamera, createCamera, feedLines, feedTopY, focusCamera, frameCamera, frameHeadPad, frameSubject, groundHit, feedAnchorY, overviewCamera, worldToScreen, zoomCamera } from '../src/desk/office-camera'
 import { HAMSTER_H, LEG_Y, buildHamster, coatOf } from '../src/desk/vox/hamster'
 import { voxMaterial } from '../src/desk/vox/material'
 import { WHITEBOARDS, WINDOWS, buildStudioWorld, COLS, ROWS } from '../src/desk/vox/world'
@@ -316,6 +316,30 @@ test('auto framing: a lone hamster keeps its whole feed stack under the header a
       assert.equal(p.behind, false, `${h}px: the desk went behind the camera`)
       assert.ok(p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= h, `${h}px: the desk is off screen at ${p.x},${p.y}`)
     }
+  }
+})
+
+/** the box in the sidebar: a couple of hundred pixels wide and 132 high, less than the big studio keeps clear for its header, bubbles and controls */
+test('compact framing: everybody is inside the small box, floor to ears, and as large as that allows', () => {
+  const seatsOf: Record<number, number[]> = { 1: [0], 2: [0, 1], 4: [0, 1, 2, 3], 5: [0, 1, 2, 3, 4], 13: OFFICE.slots.map((_, k) => k) }
+  for (const [w, h] of [[200, 132], [231, 132], [302, 132], [480, 140]]) {
+    let last = Infinity
+    for (const [n, seats] of Object.entries(seatsOf)) {
+      const c = createCamera()
+      compactFrameCamera(c, seatPoints(seats), w, h, 3)
+      const where = `${n} hamsters in ${w}x${h}`
+      for (const k of seats) {
+        const at = tileToWorld(OFFICE.slots[k].seat.i, OFFICE.slots[k].seat.j)
+        for (const y of [H_OFFICE, H_OFFICE + HAMSTER_H]) {
+          const p = worldToScreen(c, { x: at.x, y, z: at.z }, w, h)
+          // (this once flung the camera a million units off, from where everybody was one pixel above the box)
+          assert.ok(!p.behind && p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= h, `${where}: seat ${k} at ${p.x},${p.y}`)
+        }
+      }
+      assert.ok(c.scale <= last + 1e-6, `${where}: more of them cannot be closer (${c.scale} after ${last})`)
+      last = c.scale
+    }
+    assert.ok(last >= 0.6, `a full office in ${w}x${h} is specks at ${last}`)
   }
 })
 

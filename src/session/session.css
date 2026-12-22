@@ -12,10 +12,11 @@
   align-items: center;
   gap: 6px;
   flex: none;
-  height: 32px;
+  height: 34px;
   padding: 0 8px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+  color: var(--text);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -35,16 +36,16 @@
 /* The note may shrink and clip (the English one is long); the tooltip on the bar repeats it in full. */
 .sb-note { flex: 0 1 auto; min-width: 0; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.sb-sep { width: 1px; height: 16px; flex: none; background: var(--line); }
+.sb-sep { width: 1px; height: 16px; flex: none; background: var(--line-strong); }
 .sb-gap { flex: 1; min-width: 4px; }
 
-.pill.sb-btn { height: 24px; padding: 0 8px; font-size: 12px; flex: none; }
-.pill.sb-btn:disabled { opacity: 0.45; cursor: default; background: var(--surface); color: var(--text-3); }
-.pill.sb-btn.alert:disabled { background: var(--surface-2); border-color: var(--line); }
+.pill.sb-btn { height: 24px; padding: 0 9px; font-size: 12px; flex: none; }
+.pill.sb-btn:disabled { --slab: var(--fill); opacity: 0.45; cursor: default; color: var(--text-3); }
+.pill.sb-btn.alert:disabled { --slab: var(--fill); }
 /* The model is a pill like the other buttons now that it opens a menu. It keeps the weight and
    colour of a name rather than a command, and the caret on its right is what says "this opens" —
    until 0.1.13 the same text was a label, so nothing else may look different. */
-.pill.sb-btn.sb-model { gap: 2px; padding: 0 4px 0 8px; font-weight: 500; color: var(--text); }
+.pill.sb-btn.sb-model { gap: 3px; padding: 0 5px 0 9px; font-weight: 600; color: var(--text); }
 /* the name in it (a model, a preset) is clipped rather than letting one long label — `Plan → split →
    review` in English — push the rest of the bar off screen; the full name is in the tooltip and the menu */
 .sb-model-name { display: block; min-width: 0; max-width: 152px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -54,26 +55,31 @@
 /* the menu's rows: a radio list, so no gap between them — the 8px of `.pop-body` is for sections */
 .sb-model-list { display: flex; flex-direction: column; gap: 1px; margin: 0 -2px; }
 
+/* the account's default model: a mark beside its name, not a row of its own */
+.sb-model-tag { margin-left: 7px; padding: 1px 5px; background: var(--fill-2); color: var(--text-2); font-size: 10.5px; font-weight: 500; }
+/* the name and its mark stay on one line; a long description is what wraps */
+.pop-label:has(> .sb-model-tag) { white-space: nowrap; }
+
 /* "멀티 에이전트": a switch drawn as a pill with a small box on its left, so it reads as on/off and not
    as one more command button. Next to it the preset opens a menu, shaped like the model pill. */
 .pill.sb-btn.sb-deleg { position: relative; gap: 6px; }
-.sb-deleg-mark { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; border-radius: 3px; border: 1px solid var(--line-strong); color: var(--on-accent); }
+.sb-deleg-mark { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; border: 1px solid var(--text-3); color: var(--on-accent); }
 .pill.sb-btn.sb-deleg.on .sb-deleg-mark { background: var(--accent); border-color: transparent; }
 /* the CLAUDE.md write failed: said on the switch itself — the menu that says why is disabled while
    the switch is off, and a tooltip is where nobody looks */
-.sb-deleg-warn { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 2px var(--surface); }
-.sb-deleg-custom { width: 100%; min-height: 64px; resize: vertical; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; font-size: 12px; line-height: 1.5; }
+.sb-deleg-warn { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; background: var(--danger); }
+.sb-deleg-custom { width: 100%; min-height: 64px; resize: vertical; padding: 6px 8px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); font: inherit; font-size: 12px; line-height: 1.5; }
 /* the accent, not --line-strong: that was 1.5:1 against the page — a focused box has to show it (3:1) */
-.sb-deleg-custom:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.sb-deleg-custom:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 /* the sub-agents' model and effort: a label over a segmented control of six buttons — too wide to
    share one line with its label in every language, so the two stack, and the seg itself may wrap
    where a language's words are long (the buttons stay whole; `.seg-btn` is nowrap) */
 .sb-deleg-row { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 12px; color: var(--text-2); }
 .sb-deleg-row .seg { flex-wrap: wrap; max-width: 100%; }
-.sb-deleg-row .seg-btn { padding: 2px 7px; font-size: 11px; }
+.sb-deleg-row .seg-btn { padding: 3px 8px; font-size: 11px; }
 
-.seg.sb-effort { flex: none; padding: 1px; }
-.seg.sb-effort .seg-btn { padding: 2px 6px; font-size: 11px; }
+.seg.sb-effort { --slab: var(--fill); flex: none; padding: 1px; }
+.seg.sb-effort .seg-btn { padding: 2px 7px; font-size: 11px; line-height: 18px; }
 .seg.sb-effort .seg-btn:disabled { opacity: 0.45; cursor: default; }
 
 .sb-hint { flex: none; font-size: 11px; color: var(--danger); white-space: nowrap; }
@@ -100,7 +106,7 @@
 }
 @container panes (max-width: 599px) {
   .pill.sb-btn.sb-cmd { display: none; }
-  .pill.sb-btn.sb-more { display: flex; padding: 0 6px; }
+  .pill.sb-btn.sb-more { display: flex; padding: 0 9px; }
 }
 @container panes (max-width: 439px) {
   .sb-ctx-size { display: none; }
@@ -115,11 +121,11 @@
 
 /* the wider meter on the bar */
 .sb-ctx { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 0 2px; }
-.sb-ctx-pct { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.sb-ctx-pct { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
 .sb-ctx-pct.is-warm { color: var(--warn); }
 .sb-ctx-pct.is-hot { color: var(--danger); font-weight: 600; }
-.sb-ctx-size { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.sb-ctx-busy { padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; line-height: 17px; }
+.sb-ctx-size { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.sb-ctx-busy { padding: 0 6px; background: var(--accent-soft); color: var(--accent); font-size: 11px; line-height: 17px; }
 
 /* ---- past conversations ----------------------------------------------------------------- */
 
@@ -136,17 +142,16 @@
   gap: 1px;
   width: 100%;
   padding: 6px 8px;
-  border-radius: var(--radius);
   text-align: left;
   color: var(--text-2);
 }
-.tl-row:hover:not(:disabled) { background: var(--surface-2); }
+.tl-row:hover:not(:disabled) { background: var(--fill); }
 .tl-row:disabled { cursor: default; opacity: 0.6; }
 
 .tl-title { font-size: 13px; font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-sub { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-meta { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-3); }
 .tl-branch { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tl-live { padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); line-height: 16px; }
+.tl-live { padding: 0 6px; background: var(--accent-soft); color: var(--accent); line-height: 16px; }
 /* another account's conversation: the tab badge (accounts.css), kept to the row's right edge */
 .tl-acct { margin-left: auto; }

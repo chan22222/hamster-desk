@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react'
 import { useUi } from '../i18n'
 import type { SessionState } from '../store'
 import { Meter, step } from '../widgets/Usage'
+import { windowSize } from './models'
 import './session.css'
 
 /** how long the meter says `정리 중…` after a compact boundary goes by */
@@ -19,12 +20,6 @@ export function contextPct(session: SessionState | null): number | null {
   const v = session?.status?.contextUsedPct
   if (typeof v !== 'number' || !Number.isFinite(v)) return null
   return Math.max(0, Math.min(100, v))
-}
-
-/** `200000` → `200k`; the window size is a round number and the exact digits help nobody. */
-function windowSize(n: number | null | undefined): string {
-  if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return ''
-  return n >= 1000 ? `${Math.round(n / 1000)}k` : String(Math.round(n))
 }
 
 /**

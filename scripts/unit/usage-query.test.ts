@@ -2,7 +2,7 @@
 // line never carries, read out of the stream-json control response exactly as CLI 2.1.278 wrote it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { UsageQuerier, parseUsage } from '../../electron/usage-query'
+import { UsageQuerier, answered, parseUsage } from '../../electron/usage-query'
 
 /** trimmed from a real answer for a Max account on 2026-09-22 */
 const RESPONSE = {
@@ -27,6 +27,15 @@ const RESPONSE = {
     },
   },
 }
+/** the answer to the other question the same process is asked; the whole of it is in model-catalog.test.ts */
+const MODELS = {
+  type: 'control_response',
+  response: {
+    subtype: 'success',
+    request_id: 'models',
+    response: { claude_code_version: '2.1.355', models: [{ value: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus 5.6' }] },
+  },
+}
 const lines = (...objs: unknown[]): string => objs.map((o) => JSON.stringify(o)).join('\n') + '\n'
 
 test('parseUsage reads the two windows and the per-model weekly ones', () => {
@@ -41,12 +50,13 @@ test('parseUsage reads the two windows and the per-model weekly ones', () => {
   assert.equal(u.models.Fable.usedPercentage, 14)
 })
 
-test('parseUsage: the older named buckets count when the server labels nothing', () => {
+test('parseUsage: the older named buckets count when the server labels nothing, for families the CLI lists', () => {
   const r = JSON.parse(JSON.stringify(RESPONSE)) as { response: { response: { rate_limits: Record<string, unknown> } } }
   r.response.response.rate_limits.model_scoped = []
   r.response.response.rate_limits.seven_day_opus = { utilization: 55, resets_at: 1790596800 }
-  const u = parseUsage(lines(r), 'default')
-  assert.deepEqual(u?.models, { Opus: { usedPercentage: 55, resetsAt: 1790596800_000 } })
+  r.response.response.rate_limits.seven_day_cowork = { utilization: 80, resets_at: null }
+  const u = parseUsage(lines(MODELS, r), 'default')
+  assert.deepEqual(u?.models, { Opus: { usedPercentage: 55, resetsAt: 1790596800_000 } }, 'cowork is a bucket, not a model')
 })
 
 test('parseUsage: no response, an error response, garbage → null', () => {
@@ -54,6 +64,34 @@ test('parseUsage: no response, an error response, garbage → null', () => {
   assert.equal(parseUsage(lines({ type: 'system' }), 'x'), null)
   assert.equal(parseUsage(lines({ type: 'control_response', response: { subtype: 'error', error: 'nope' } }), 'x'), null)
   assert.equal(parseUsage('not json\n{broken', 'x'), null)
+})
+
+test('the model list does not pass for the usage answer, whichever comes first', () => {
+  for (const out of [lines(MODELS, RESPONSE), lines(RESPONSE, MODELS)]) assert.equal(parseUsage(out, 'x')?.fiveHour?.usedPercentage, 29)
+  assert.equal(parseUsage(lines(MODELS), 'x'), null)
+})
+
+test('answered: only once both answers are there as whole lines', () => {
+  const both = lines(MODELS, RESPONSE)
+  assert.equal(answered(''), false)
+  assert.equal(answered(lines(MODELS)), false)
+  assert.equal(answered(lines(RESPONSE)), false)
+  assert.equal(answered(both.slice(0, -20)), false, 'the second one is still coming in')
+  assert.equal(answered(both.slice(0, -1)), false, 'no line end yet')
+  assert.equal(answered(both), true)
+  assert.equal(answered(lines({ type: 'control_response', response: { subtype: 'error', request_id: 'models', error: 'nope' } }, RESPONSE)), true, 'a refusal is an answer')
+})
+
+test('UsageQuerier hands on the models with the usage, and the models alone when that is all there is', async () => {
+  const got: string[] = []
+  let out = lines(MODELS, RESPONSE)
+  const q = new UsageQuerier({ accounts: () => [{ id: 'default', dir: null, loggedIn: true }], exec: async () => out })
+  q.on('usage', () => got.push('usage'))
+  q.on('models', (c: { profileId: string; models: { id: string }[] }) => got.push(`${c.profileId}:${c.models[0].id}`))
+  await q.refresh()
+  out = lines(MODELS)
+  assert.deepEqual(await q.refresh(), [])
+  assert.deepEqual(got, ['default:claude-opus-5-6', 'usage', 'default:claude-opus-5-6'])
 })
 
 test('UsageQuerier asks every logged-in account once, emits each answer, skips the rest', async () => {

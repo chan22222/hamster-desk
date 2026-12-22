@@ -2,7 +2,17 @@
 // keeps its minimum. It used not to: the defaults alone took the whole column of a 760px window.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { dragRange, SPLITTER, STUDIO_FLOOR, STUDIO_H, STUDIO_W, studioRoom, studioSize, TERM_MIN } from '../../src/layout'
+import { dragRange, REVIEW_TERM, REVIEW_W, reviewSize, SPLITTER, STUDIO_FLOOR, STUDIO_H, STUDIO_W, studioRoom, studioSize, TERM_MIN } from '../../src/layout'
+
+test('reviewSize: the saved width while the terminal keeps its columns, less when it would not, over the terminal when both cannot fit', () => {
+  assert.deepEqual(reviewSize(460, 1300), { w: 460, cover: false })
+  assert.deepEqual(reviewSize(900, 1300), { w: 1300 - REVIEW_TERM, cover: false }, 'a wide wish gives way to the terminal')
+  assert.deepEqual(reviewSize(9000, 4000), { w: REVIEW_W.max, cover: false })
+  assert.deepEqual(reviewSize(100, 1300), { w: REVIEW_W.min, cover: false })
+  // between the two minimums the terminal goes under its comfortable width before the panel goes under its own
+  assert.deepEqual(reviewSize(460, REVIEW_W.min + TERM_MIN.w), { w: REVIEW_W.min, cover: false })
+  assert.deepEqual(reviewSize(460, REVIEW_W.min + TERM_MIN.w - 1), { w: REVIEW_W.min + TERM_MIN.w - 1, cover: true })
+})
 
 test('studioRoom: what the column leaves once the splitter and the terminal minimum are taken; unmeasured is unlimited', () => {
   assert.equal(studioRoom('w', 1000), 1000 - SPLITTER - TERM_MIN.w)

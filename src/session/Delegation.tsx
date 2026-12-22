@@ -7,26 +7,26 @@
 // the open menu; the preset rows are `delegation.presets[id]`, keyed by the ids in DELEGATION_PRESETS.
 
 import { useEffect, useId, useState } from 'react'
-import { DELEGATION_MODELS, DELEGATION_PRESETS, EFFORT_LEVELS, type DelegationConfig, type DelegationEffort, type DelegationModel, type DelegationState } from '@shared/events'
-import { modelSkin } from '../desk/skins'
+import { DELEGATION_PRESETS, type DelegationConfig, type DelegationModel, type DelegationState, type ModelCatalog } from '@shared/events'
 import { useUi, type UiStrings } from '../i18n'
 import { IconCheck, IconChevron } from '../widgets/icons'
 import { Popover } from '../widgets/Popover'
-import { MODEL_CHOICES } from './models'
+import { allEfforts, splitModels, useModelCatalog } from './models'
 
-/** the effort seg's rows: the CLI's own default first, then the levels the session bar offers */
-const EFFORTS: readonly DelegationEffort[] = ['inherit', ...EFFORT_LEVELS]
-
-/** the model seg's label: the two relative choices are worded, the four fixed ones wear the family name the model menu shows */
-function modelName(m: DelegationModel, d: UiStrings['delegation']): string {
+/** the model seg's label: the two relative choices are worded, an alias wears the name of the model it gives today */
+function modelName(m: DelegationModel, catalog: ModelCatalog | null, d: UiStrings['delegation']): string {
   if (m === 'inherit') return d.modelInherit
   if (m === 'lower') return d.modelLower
-  return modelSkin(MODEL_CHOICES.find((c) => c.alias === m)?.id ?? m).label
+  return catalog?.models.find((c) => c.value === m)?.label ?? m
 }
+
+/** what is on offer, and the stored choice even when the CLI no longer lists it — a setting must not look unset */
+const withStored = (offered: readonly string[], stored: string): string[] => (offered.includes(stored) ? [...offered] : [...offered, stored])
 
 export function DelegationControl({ profileId }: { profileId: string }) {
   const u = useUi()
   const failId = useId()
+  const catalog = useModelCatalog(profileId)
   const [state, setState] = useState<DelegationState | null>(null)
   // the custom text is typed here and saved when the box loses focus — every keystroke would
   // otherwise rewrite the file
@@ -48,6 +48,10 @@ export function DelegationControl({ profileId }: { profileId: string }) {
   }
   const d = u.delegation
   const preset = d.presets[c.preset]
+  // the Agent tool's `model` takes a family alias, not a full id
+  const aliases = splitModels(catalog).current.map((m) => m.value).filter((v) => /^[a-z]+$/.test(v))
+  const models = withStored(['inherit', 'lower', ...aliases], c.model)
+  const efforts = withStored(['inherit', ...allEfforts(catalog)], c.effort)
   const custom = draft ?? c.custom
   const writeFailed = acc?.state === 'error' ? d.writeFailed(acc.file, acc.error ?? '') : null
 
@@ -140,7 +144,7 @@ export function DelegationControl({ profileId }: { profileId: string }) {
             <div className="sb-deleg-row">
               <span>{d.model}</span>
               <span className="seg" role="radiogroup" aria-label={d.model}>
-                {DELEGATION_MODELS.map((m) => (
+                {models.map((m) => (
                   <button
                     key={m}
                     className={`seg-btn ${c.model === m ? 'is-on' : ''}`}
@@ -149,7 +153,7 @@ export function DelegationControl({ profileId }: { profileId: string }) {
                     data-debug-click={`bar-delegate-model-${m}`}
                     onClick={() => save({ model: m })}
                   >
-                    {modelName(m, d)}
+                    {modelName(m, catalog, d)}
                   </button>
                 ))}
               </span>
@@ -157,7 +161,7 @@ export function DelegationControl({ profileId }: { profileId: string }) {
             <div className="sb-deleg-row">
               <span>{d.effort}</span>
               <span className="seg" role="radiogroup" aria-label={d.effort}>
-                {EFFORTS.map((e) => (
+                {efforts.map((e) => (
                   <button
                     key={e}
                     className={`seg-btn ${c.effort === e ? 'is-on' : ''}`}

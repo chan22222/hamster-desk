@@ -2,9 +2,9 @@
 
 [![latest release](https://img.shields.io/github/v/release/chan22222/hamster-desk?label=latest)](https://github.com/chan22222/hamster-desk/releases/latest) · [한국어](README.md)
 
-A Windows desktop app that keeps the Claude Code CLI exactly as it is, and shows who (main agent, subagents) is editing which file right now as voxel hamsters — with usage and versions on the same screen. One window holds **embedded terminal tabs** and the **hamster desk**; you run `claude` in the terminal as usual. No hooks, no proxy, no API key: the app only reads the files Claude Code already writes to disk, so the CLI is not slowed down and your Max/Pro subscription login is used as is.
+A Windows desktop app that keeps the Claude Code CLI exactly as it is, and puts what you need next to it: a review of what it changed, who (main agent, subagents) is doing what, and your usage. One window holds **terminal tabs**, a **review panel**, and a small office where the working agents show up as voxel hamsters; you run `claude` in the terminal as usual. No hooks, no proxy, no API key: the app only reads the files Claude Code already writes to disk, so the CLI is not slowed down and your Max/Pro subscription login is used as is.
 
-![Main window — sidebar, hamsters at their desks in the office, terminal](docs/images/main-window.png)
+![Main window — sidebar with the agents, terminal, review panel](docs/images/main-window.png)
 
 ![Notification window — permission, question and turn-end cards](docs/images/notify-window.png)
 
@@ -22,19 +22,20 @@ A Windows desktop app that keeps the Claude Code CLI exactly as it is, and shows
 Everything in detail is in [docs/features.md](docs/features.md) (Korean).
 
 - **Embedded terminal** — several node-pty + xterm.js tabs. Copy/paste like Windows Terminal, `Ctrl+F` search, font size, one set of shortcuts. → [터미널](docs/features.md#터미널)
-- **Hamster desk** — an office on a voxel island. The main agent sits at the boss's desk; subagents walk in through the door, take a staff desk and show what they are saying and doing in speech bubbles. Per-model skins, an auto camera, the boss doing the rounds. → [책상](docs/features.md#책상-복셀-스튜디오)
+- **Review** — read everything uncommitted as a diff beside the terminal, comment on lines, and put all the comments into Claude's prompt in one go (`Ctrl+Shift+G`). Read-only. → [변경 검토](docs/features.md#변경-검토)
+- **Hamster desk** — an office on a voxel island: a small picture in the sidebar by default, or large above or beside the terminal. The main agent sits at the boss's desk; subagents walk in through the door, take a staff desk and show what they are saying and doing in speech bubbles. Per-model skins, an auto camera, the boss doing the rounds. → [책상](docs/features.md#책상-복셀-스튜디오)
 - **Languages** — pick one in the `⋯` menu and the whole UI follows: 한국어 · English · 日本語 · 中文 · Español · Deutsch · Français · Português · Русский. → [언어](docs/features.md#언어)
-- **Bubble summaries** — long sentences are shortened to one line by Haiku and translated into your language (off by default; about $0.0007 per call on your subscription). → [말풍선 요약](docs/features.md#말풍선-요약)
+- **Bubble summaries** — long sentences are shortened to one line by Haiku and translated into your language (off by default; about $0.0002–0.0003 per call on your subscription). → [말풍선 요약](docs/features.md#말풍선-요약)
 - **Usage gauge** — the 5-hour and weekly windows (per-model weekly included), percent and time until reset, in one chip on the top bar. → [사용량](docs/features.md#사용량)
 - **Session control bar** — change model and effort, a context meter, `/compact` · `/clear`, and a multi-agent instruction switch. → [세션 컨트롤 바](docs/features.md#세션-컨트롤-바)
 - **Several accounts** — an account is a `CLAUDE_CONFIG_DIR` folder. Adding one opens a login tab right away; the same folder can be open under two accounts side by side. → [여러 계정](docs/features.md#여러-계정)
 - **5-hour window auto-start** — a minute after the limit resets, one short message opens the next window right away (per account, off by default). → [5시간 창 자동 시작](docs/features.md#5시간-창-자동-시작)
 - **Notifications** — when the window is in the background, permission requests, questions and finished turns show up in the app's own notification window, with the taskbar button flashing. → [알림](docs/features.md#알림)
-- **Sidebar** — changed files (last-edit preview and `git diff`), the bubble log, a file explorer, and a run menu that recognises the project. → [사이드바](docs/features.md#사이드바)
+- **Sidebar** — each agent with what it is doing, its model and for how long; the activity log, a file explorer, and a run menu that recognises the project. → [사이드바](docs/features.md#사이드바)
 - **Past conversations** — pick one from this folder's list and continue it in a new tab with `claude --resume`. → [지난 대화](docs/features.md#지난-대화-이어서-열기)
 - **Git chip** — branch and number of changed paths on the tab. Read-only git commands only. → [Git](docs/features.md#git)
 - **Mini mode** — an always-on-top 480×360 window with just the studio and a status line. → [미니 모드](docs/features.md#미니-모드)
-- **Tab and window restore**, light/dark themes, desk above or beside the terminal. → [탭·창 복원](docs/features.md#탭창-복원) · [레이아웃](docs/features.md#레이아웃)
+- **Tab and window restore**, light/dark themes, desk in the sidebar, above or beside the terminal. → [탭·창 복원](docs/features.md#탭창-복원) · [레이아웃](docs/features.md#레이아웃)
 
 ## Run from source
 

@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import { homedir } from 'node:os'
 import type { RateWindow, UsageWindows } from '../shared/events'
 import { claudeInvocation, cleanEnv, findClaude, stopTree, type ClaudeInvocation } from './env'
+import { MODELS_REQUEST_ID, aliasesOf, parseModels } from './model-catalog'
 
 /**
  * The per-model weekly windows, asked of the CLI itself.
@@ -16,6 +17,9 @@ import { claudeInvocation, cleanEnv, findClaude, stopTree, type ClaudeInvocation
  * stdin closes. No model is called, no token is spent — only the usage endpoint is asked, under
  * the account's own login.
  *
+ * The same process is asked a second thing on the way: `initialize`, whose answer lists the models
+ * the account can pick (electron/model-catalog.ts). Two questions, one `claude`, still no tokens.
+ *
  * Asked at start and every ten minutes for every account with a login, and whenever the usage
  * popover asks for fresh numbers. Free of any `electron` import, so scripts/unit can drive the
  * parser with tsx.
@@ -24,10 +28,34 @@ import { claudeInvocation, cleanEnv, findClaude, stopTree, type ClaudeInvocation
 const TIMEOUT_MS = 30_000
 const EVERY_MS = 10 * 60_000
 const FIRST_MS = 20_000
+const SOON_MS = 1_000
 /** the answer is a few hundred bytes; a CLI that keeps talking past this is not answering */
 const OUT_MAX = 1024 * 1024
 
-const REQUEST = JSON.stringify({ type: 'control_request', request_id: 'usage', request: { subtype: 'get_usage', skip_behaviors: true } }) + '\n'
+const USAGE_REQUEST_ID = 'usage'
+const REQUEST = [
+  { type: 'control_request', request_id: MODELS_REQUEST_ID, request: { subtype: 'initialize' } },
+  { type: 'control_request', request_id: USAGE_REQUEST_ID, request: { subtype: 'get_usage', skip_behaviors: true } },
+]
+  .map((r) => JSON.stringify(r) + '\n')
+  .join('')
+
+/**
+ * Both answers are in. Only whole lines count: the model list runs to tens of kilobytes and comes
+ * in several chunks, and a line cut in the middle parses as nothing.
+ */
+export function answered(out: string): boolean {
+  const seen = new Set<unknown>()
+  for (const line of out.slice(0, out.lastIndexOf('\n') + 1).split('\n')) {
+    if (!line.includes('"control_response"')) continue
+    try {
+      seen.add((JSON.parse(line) as { response?: { request_id?: unknown } }).response?.request_id)
+    } catch {
+      // not ours
+    }
+  }
+  return seen.has(MODELS_REQUEST_ID) && seen.has(USAGE_REQUEST_ID)
+}
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
@@ -62,21 +90,23 @@ export function parseUsage(stdout: string, profileId: string, ts = Date.now()): 
     }
     if (j.type !== 'control_response') continue
     const env = (j.response ?? {}) as Record<string, unknown>
+    if (env.request_id === MODELS_REQUEST_ID) continue
     if (env.subtype !== 'success') return null
     const r = (env.response ?? {}) as Record<string, unknown>
     const rl = (r.rate_limits ?? {}) as Record<string, unknown>
     const models: Record<string, RateWindow> = {}
-    // the server-labelled buckets first, then the two named ones older CLIs reported instead
+    // the server-labelled buckets first, then the ones older CLIs named after a family instead
+    // (`seven_day_opus`): only for families in the model list of the same answer, since the names
+    // next to them (`seven_day_cowork`, …) are not models
     for (const m of Array.isArray(rl.model_scoped) ? (rl.model_scoped as unknown[]) : []) {
       const o = (m ?? {}) as Record<string, unknown>
       const w = window(o)
       if (w && typeof o.display_name === 'string' && o.display_name) models[o.display_name] = w
     }
-    for (const [key, name] of [
-      ['seven_day_opus', 'Opus'],
-      ['seven_day_sonnet', 'Sonnet'],
-    ] as const) {
-      const w = window(rl[key])
+    const catalog = parseModels(stdout, profileId, ts)
+    for (const alias of catalog ? aliasesOf([catalog]) : []) {
+      const name = alias[0].toUpperCase() + alias.slice(1)
+      const w = window(rl[`seven_day_${alias}`])
       if (w && !(name in models)) models[name] = w
     }
     return {
@@ -93,7 +123,7 @@ export function parseUsage(stdout: string, profileId: string, ts = Date.now()): 
 
 export type UsageExec = (configDir: string | null, signal: AbortSignal) => Promise<string>
 
-/** The real thing: one headless claude, one control request, stdin closed, stdout collected. */
+/** The real thing: one headless claude, the two control requests, stdin closed, stdout collected. */
 function runClaude(configDir: string | null, signal: AbortSignal): Promise<string> {
   const bin = findClaude()
   if (!bin) return Promise.reject(new Error('no-claude'))
@@ -140,8 +170,8 @@ function runClaude(configDir: string | null, signal: AbortSignal): Promise<strin
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (d: string) => {
       out += d
-      // the answer is one line; once it is here the process has nothing more to say
-      if (out.includes('"control_response"')) {
+      // an answer is one line; once both are here the process has nothing more to say
+      if (d.includes('\n') && answered(out)) {
         finish()
         setTimeout(() => stopTree(child), 500).unref()
       } else if (out.length > OUT_MAX) {
@@ -150,7 +180,8 @@ function runClaude(configDir: string | null, signal: AbortSignal): Promise<strin
       }
     })
     child.on('error', (e) => finish(e))
-    child.on('close', () => finish(new Error(out.trim() ? 'no-response' : 'exited')))
+    // a CLI that answered only one of the two still said something worth reading
+    child.on('close', () => finish(out.includes('"control_response"') ? undefined : new Error(out.trim() ? 'no-response' : 'exited')))
     signal.addEventListener(
       'abort',
       () => {
@@ -176,7 +207,7 @@ export interface UsageQuerierOptions {
   exec?: UsageExec
 }
 
-/** Emits 'usage' with a UsageWindows per account, on the schedule above and on `refresh()`. */
+/** Emits 'usage' with a UsageWindows and 'models' with a ModelCatalog per account, on the schedule above and on `refresh()`. */
 export class UsageQuerier extends EventEmitter {
   private readonly accounts: () => UsageAccountRef[]
   private readonly exec: UsageExec
@@ -190,9 +221,10 @@ export class UsageQuerier extends EventEmitter {
     this.exec = opts.exec ?? runClaude
   }
 
-  start(): void {
+  /** `soon`: there is no model list yet, so do not leave the menu empty for the usual twenty seconds */
+  start(soon = false): void {
     if (this.timer) return
-    this.first = setTimeout(() => void this.refresh(), FIRST_MS)
+    this.first = setTimeout(() => void this.refresh(), soon ? SOON_MS : FIRST_MS)
     this.timer = setInterval(() => void this.refresh(), EVERY_MS)
   }
 
@@ -218,7 +250,10 @@ export class UsageQuerier extends EventEmitter {
     this.inflight.set(a.id, ctrl)
     const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
     try {
-      const u = parseUsage(await this.exec(a.dir, ctrl.signal), a.id)
+      const out = await this.exec(a.dir, ctrl.signal)
+      const models = parseModels(out, a.id)
+      if (models) this.emit('models', models)
+      const u = parseUsage(out, a.id)
       if (u) this.emit('usage', u)
       return u
     } catch {

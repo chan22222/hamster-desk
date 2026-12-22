@@ -23,7 +23,8 @@ export interface RecentEntry extends RecentDir {
   fav: boolean
 }
 
-const key = (p: string): string => p.replace(/[\\/]+$/, '').toLowerCase()
+/** the same folder has the same key, however its path was written (`C:/work` · `c:\\work\\`) */
+const key = (p: string): string => p.replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase()
 
 export function baseName(p: string): string {
   const t = p.replace(/[\\/]+$/, '')

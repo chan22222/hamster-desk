@@ -11,7 +11,7 @@
   - `.../<sessionId>/subagents/agent-*.jsonl` + `.meta.json` — 서브에이전트별 기록(종류·설명)
   - `~/.hamster-desk/status/<sessionId>.json` — (선택) 상태줄 스크립트가 남기는 사용량·컨텍스트 스냅샷
 - Max/Pro 구독 로그인 그대로. 앱은 모델을 직접 호출하지 않는다(Claude Code 자체가 돈다).
-- 앱은 Claude Code 의 설정(`~/.claude`)을 바꾸지 않는다. 예외는 둘이다: 사용자가 직접 켜는 사용량 연동(statusLine)과, **기본으로 켜져 있는 `멀티 에이전트`**(세션 컨트롤 바) — 계정의 `CLAUDE.md` 끝에 표시된 블록 하나를 넣고, 끄면 그 블록만 지운다([멀티 에이전트](features.md#멀티-에이전트)). **단, 세션 컨트롤 바의 `/effort` 는 터미널에 그 명령을 대신 쳐 주는 것인데, 그 명령을 받은 Claude Code 가 스스로 값을 `~/.claude/settings.json` 의 새 세션 기본값으로도 저장한다** — 앱이 쓰는 파일이 아니라 CLI 의 동작이지만, 버튼 한 번에 그 파일이 바뀐다는 사실은 같으므로 여기 적어 둔다. 바의 **모델 드롭다운**이 쳐 주는 `/model <alias>` 도 같다 — CLI 가 `saved as your default for new sessions` 라고 답하며 저장된 기본 모델을 덮어쓴다(툴팁과 메뉴에 적혀 있다).
+- 앱은 Claude Code 의 설정(`~/.claude`)을 바꾸지 않는다. 예외는 둘이다: 사용자가 직접 켜는 사용량 연동(statusLine)과, **기본으로 켜져 있는 `멀티 에이전트`**(세션 컨트롤 바) — 계정의 `CLAUDE.md` 끝에 표시된 블록 하나를 넣고, 끄면 그 블록만 지운다([멀티 에이전트](features.md#멀티-에이전트)). **단, 세션 컨트롤 바의 `/effort` 는 터미널에 그 명령을 대신 쳐 주는 것인데, 그 명령을 받은 Claude Code 가 스스로 값을 `~/.claude/settings.json` 의 새 세션 기본값으로도 저장한다** — 앱이 쓰는 파일이 아니라 CLI 의 동작이지만, 버튼 한 번에 그 파일이 바뀐다는 사실은 같으므로 여기 적어 둔다. 바의 **모델 드롭다운**이 쳐 주는 `/model <값>` 도 같다 — CLI 가 `saved as your default for new sessions` 라고 답하며 저장된 기본 모델을 덮어쓴다(툴팁과 메뉴에 적혀 있다).
 - 읽는 범위도 좁게 잡았다: 지난 대화 목록은 **트랜스크립트 파일만**(파일마다 앞 64KB + 꼬리 512KB), git 은 **읽기 전용 명령만**, `~/.claude/history.jsonl` 은 읽지 않는다.
 
 ## 세션과 에이전트를 알아보는 법
@@ -32,16 +32,17 @@
 
 ```
 electron/main.ts        창, pty 스폰, 감시기·상태줄·버전 → 렌더러(한 틱에 모아 한 번에) · 창은 앱의 페이지만(이동 차단·IPC 보낸 쪽 확인) · 렌더러가 죽으면 셸을 내리고 다시 읽기
-electron/backlog.ts     이벤트 백로그: 순번 · 4000건 링 · 링이 밀어낸 세션·제목·모델·상태줄·버전을 따로 기억해 다시 보낼 때 앞에 — 단위 테스트
+electron/backlog.ts     이벤트 백로그: 순번 · 4000건 링 · 링이 밀어낸 세션·제목·모델·상태줄·모델 목록·버전을 따로 기억해 다시 보낼 때 앞에 — 단위 테스트
 electron/pty.ts         node-pty(ConPTY) 스폰 · 종료(taskkill /T, 비동기)
 electron/atomic-write.ts 사용자 파일(settings.json·CLAUDE.md) 바꾸기: 임시 파일 → fsync → rename, `.hamster-bak`, 심볼릭 링크는 가리키는 파일을
 electron/boot-log.ts    boot.log(부팅 구간별 시간) · error.log(메인에서 아무도 못 본 오류)
 electron/prompt.ts      "답을 기다린다" 감지: 화면 문구(공백 무시 비교, 선택지 질문 모양) + 트랜스크립트의 AskUserQuestion 을 합치는 WaitingGate — node-pty 없음
 electron/env.ts         cleanEnv(환경 정리) · findClaude(claude 실행 파일 탐색, npm 의 .cmd 는 그것이 띄우는 프로그램을 직접 — 못 읽을 때만 cmd.exe, 그때는 cmd 가 바꿀 인자는 거부) · stopTree(트리째 종료) — node-pty 를 안 물어서 tsx 로도 돈다
-electron/summarize.ts   말풍선 요약: headless `claude -p --model haiku` 의 큐·캐시·회로 차단
+electron/summarize.ts   말풍선 요약: headless `claude -p --model haiku --effort low` 의 큐·캐시·회로 차단
 electron/five-hour.ts   5시간 창 자동 시작: 계정별 예약 · stream-json 의 rate_limit_event 파싱 · 재시도 — electron 의존 없음
 electron/delegation.ts  멀티 에이전트: 계정별 CLAUDE.md 의 표시된 블록 넣기/빼기 · 프리셋 문안 — electron 의존 없음
-electron/usage-query.ts 모델별 주간 창: 헤드리스 claude 에 SDK 제어 요청 get_usage 를 보내 model_scoped 를 읽는다(토큰 0) — electron 의존 없음
+electron/usage-query.ts 모델별 주간 창과 모델 목록: 계정마다 헤드리스 claude 하나에 SDK 제어 요청 둘(initialize · get_usage)을 보내 models 와 model_scoped 를 읽는다(토큰 0) — electron 의존 없음
+electron/model-catalog.ts 모델 목록: initialize 응답의 파서(칠 값 · 실제 id · 이름 · 설명 · effort 단계 · 이전 모델)와 계정별 캐시(~/.hamster-desk/models.json) — electron 의존 없음
 electron/watcher/       sessions(세션 파일·pty 소유 판별) · project(프로젝트 폴더 재귀 감시) · tail(증분 읽기) · parse(JSONL → 이벤트)
 electron/legacy.ts      예전 협업 모드가 남긴 파일 정리(첫 실행 1회)
 electron/statusline.ts  상태줄 스크립트 설치/해제, 스냅샷 감시
@@ -53,37 +54,39 @@ electron/toast-preload.ts 알림 창 페이지의 브리지(ready·state·click�
 electron/window-state.ts 창 위치 저장·복원(fitBounds) · 미니 모드(setMini·miniPlacement) — 순수 함수는 단위 테스트
 electron/transcripts.ts 지난 대화 목록: 모든 계정 폴더를 한 목록으로(행마다 profileId), 트랜스크립트 앞 64KB + 꼬리 512KB 만, `경로:크기:mtime` 캐시
 electron/project-actions.ts 사이드바 실행 메뉴의 판정: 폴더 맨 윗단의 표식 파일(package.json · pyproject · Cargo.toml · go.mod · Makefile …)로 종류·배지·명령을 정하고 표식의 mtime 으로 캐시 — electron 의존 없음
-electron/git.ts         읽기 전용 git: info(브랜치·바뀐 수·ahead/behind) · diff(작업 트리 → staged → untracked), 5초 타임아웃
+electron/git.ts         읽기 전용 git: info(브랜치·바뀐 수·ahead/behind) · changes(커밋 안 한 파일 전부와 +/−) · review(그중 하나의 HEAD 대비 diff) · diff(작업 트리 → staged → untracked)
+electron/pty-batch.ts   터미널 출력을 4ms 씩 묶어 보내기(멈췄다 온 첫 조각은 바로) — 순수
 electron/version.ts     claude --version / npm 최신 비교
-shared/events.ts        이벤트 타입
+shared/events.ts        이벤트 타입 · 모델 목록의 모양(ModelInfo · ModelCatalog) · 모델 등급의 순서(MODEL_TIERS)
 shared/i18n/            UI 문구 사전, 언어마다 한 파일(ko 가 기준 타입) · lang.ts(언어 코드·codeOfLanguage) — 렌더러·메인 공용
 electron/lang.ts        메인의 언어 판정(ui.json 의 lang → Claude Code language → 시스템 로캘, HAMSTER_LANG 으로 고정) · tr()
-src/store.ts            zustand: 세션·햄스터 상태기계(말풍선 = 수명이 있는 채팅 피드)·작업 공간(터미널 탭)·사용량·버전·설정
-src/App.tsx             상단 바(탭 줄: 탭마다 자기 세션만 구독)·레이아웃(책상 위/오른쪽, 스플리터, 터미널 최소 크기)·부팅 순서 · src/widgets/ Popover(공용)·사용량 게이지 둘·버전·⋯ 메뉴·+ 메뉴(새 터미널)·RecentList·theme.ts(라이트/다크 판정)·icons.tsx(인라인 SVG 아이콘 한 벌)·focus.ts(팝오버·메뉴·모달의 키보드: Tab 가두기, 메뉴 ↑↓, 포커스 돌려주기)·hscroll.ts(넘치는 한 줄: 휠 → 가로 스크롤, 가려진 끝 흐림)
+src/store.ts            zustand: 세션·햄스터 상태기계(말풍선 = 수명이 있는 채팅 피드)·작업 공간(터미널 탭)·사용량·계정별 모델 목록(modelsByProfile)·버전·설정
+src/App.tsx             상단 바(탭 줄: 탭마다 자기 세션만 구독)·레이아웃(책상 사이드바/위/오른쪽, 스플리터, 검토 패널, 터미널 최소 크기 — 셈은 src/layout.ts)·부팅 순서 · src/widgets/ Popover(공용)·사용량 게이지 둘·버전·⋯ 메뉴·+ 메뉴(새 터미널)·RecentList·theme.ts(라이트/다크 판정)·icons.tsx(인라인 SVG 아이콘 한 벌)·Boundary.tsx(한 화면의 렌더 오류가 창 전체와 터미널을 내리지 않게) · focus.ts(팝오버·메뉴·모달의 키보드: Tab 가두기, 메뉴 ↑↓, 포커스 돌려주기)·hscroll.ts(넘치는 한 줄: 휠 → 가로 스크롤, 가려진 끝 흐림)
 src/styles.css          라이트/다크 토큰 두 벌(`:root` · `:root[data-theme='dark']`)과 모든 크롬 스타일, 3D 오버레이용 공용 토큰
 src/i18n.ts             사전 선택(useUi()/ui()/t(), 언어 변경 구독) · 효과 언어 판정(codeOfLanguage: 원어 이름·영어 이름·로캘 코드) · formatDuration · src/bubbles/summarize.ts 요약 요청(lane 별 600ms 디바운스, 늦은 답 폐기)
 src/desk/DeskStudio.tsx three.js 렌더러·씬·리그·라벨·UI(모듈 싱글턴 렌더러라 접었다 펴도 컨텍스트를 새로 만들지 않음)
 src/desk/office-world.ts 타일 좌표·좌석 배정(reconcileSeats)·복도 경로(Walker, 의자 뒤 통로로 도는 corridorRoute)·문 옆 대기 줄(LOBBY)·사장 순찰의 지름길(directRoute) — DOM/three 없음
 src/desk/declutter.ts   말풍선끼리 겹치지 않게 비켜 세우기(가까운 햄스터 먼저, 가장 짧은 쪽으로, 헤더·캔버스 밖으로는 안 밀기) — 순수
-src/desk/pace.ts        그리는 속도와 화질: 움직임·입력·포커스·미니 창에 따른 fps 표, 절전 화질 단계(픽셀 비율·그림자·바다 격자) — 순수
+src/desk/pace.ts        그리는 속도와 화질: 움직임·입력·포커스·미니 창에 따른 fps 표, 화질 단계(픽셀 비율·그림자·바다 격자) — 순수
 src/desk/patrol.ts      사장의 순찰 상태기계(idle → going → scolding → returning): 언제 일어나고 누구에게 가고 무엇이 되돌리는지 — 스토어를 건드리지 않는 순수 모듈, 시계·주사위는 입력
 src/desk/office-camera.ts 3D 궤도 카메라 상태·광선/투영 수학(groundHit·focus·overview·pan·orbit·zoom)
 src/desk/vox/            복셀 코어: builder.ts(상자→지오메트리) · material.ts(셰이더·물·하늘) · hamster.ts(직립 리그) · props.ts(사무실·자연 소품) · world.ts(시드 섬 생성)
-src/desk/skins.ts        모델별 스킨 · src/desk/anim.ts 상태→애니메이션·화면색·에이전트 색
+src/desk/skins.ts        모델별 스킨과 모델 이름(목록에 있으면 CLI 의 이름, 없으면 id 에서 읽는다) · src/desk/anim.ts 상태→애니메이션·화면색·에이전트 색
 src/desk/signs.ts        북쪽·서쪽 벽의 Spritfy 액자: 로고 PNG(src/assets/spritfy-logo.png) + 캡션을 캔버스에 그려 텍스처 평면으로 거는 것, 올리면 버튼처럼(떠오름·빛·캡션, 120ms), 클릭 = 사이트 열기
-src/sidebar/            사이드바(Sidebar.tsx: 바뀐 파일·탐색·실행 메뉴·폭 핸들) · recent.ts(ui.json 의 최근/즐겨찾기·상대 시간)
+src/sidebar/            사이드바(Sidebar.tsx: 탐색·실행 메뉴·섹션 높이·폭 핸들 · Agents.tsx: 작은 스튜디오와 에이전트 줄 · mention.ts: 파일 → `@경로`, 순수) · recent.ts(ui.json 의 최근/즐겨찾기·상대 시간)
 src/dev/                브라우저 재생(replay-driver.ts) · 데모 햄스터(demo.ts) · debug.ts(HAMSTER_EVENTS 재생 · HAMSTER_CLICK)
 src/Terminal.tsx        xterm 탭(복사·붙여넣기 키 처리, 파일 끌어 놓기, OSC 8 링크, 앞 탭만 WebGL, 테마 연동, 검색 애드온, 글꼴 크기, 앱 단축키는 셸로 안 보냄)
-src/term/               TermSearch.tsx(검색 오버레이) · search.ts(검색 옵션, 캡처 실행용 꼬리표 로그) · paste.ts(붙여넣기 거르기·끌어 놓은 파일 경로, 순수) · fit.ts(크기 맞추기의 스로틀, 순수)
+src/term/               TermSearch.tsx(검색 오버레이) · search.ts(검색 옵션, 캡처 실행용 꼬리표 로그) · paste.ts(붙여넣기 거르기·끌어 놓은 파일 경로, 순수) · live.ts(다른 화면이 터미널 속 Claude 에게 여러 줄을 넣는 길: 프로세스가 살아 있고 bracketed paste 를 켰을 때만) · fit.ts(크기 맞추기의 스로틀, 순수)
 src/shortcuts.ts        전역 단축키 전부(창 keydown 한 곳)
-src/session/            SessionBar.tsx(컨트롤 바) · ContextMeter.tsx(탭의 % · 바의 미터) · TranscriptList.tsx(지난 대화)
-src/log/                FileLog.tsx(바뀐 파일) · FeedLog.tsx(말풍선 로그) · window.ts(두 목록의 보이는 줄만 그리기) · changed.ts(changedFiles, 순수) · TurnToast.tsx(턴 요약 토스트) · turn.ts(summarizeTurn, 순수)
+src/session/            SessionBar.tsx(컨트롤 바) · models.ts(모델 목록을 읽는 규칙: 체크 · 이름 · 이전 모델 · effort 단계) · ContextMeter.tsx(탭의 % · 바의 미터) · TranscriptList.tsx(지난 대화)
+src/review/             ReviewPanel.tsx(변경 검토: 파일 목록·diff·의견) · parse.ts(unified diff → hunk·줄 번호, 순수) · message.ts(의견 → 붙여넣을 글, 순수) · anchor.ts(의견이 가리키는 줄을 새 diff 에서 다시 찾기, 순수)
+src/log/                FileLog.tsx(세션이 고친 파일 — git 저장소가 아닐 때 검토 패널이 쓴다) · FeedLog.tsx(활동 로그) · window.ts(두 목록의 보이는 줄만 그리기) · changed.ts(changedFiles, 순수) · TurnToast.tsx(턴 요약 토스트) · turn.ts(summarizeTurn, 순수)
 src/git/                GitChip.tsx(탭 칩) · useGit.ts(10초 폴링 + 편집 디바운스) · DiffView.tsx · diff.ts(줄 분류, 순수) · diff-cache.ts(최근 diff 8개, 그 파일의 마지막 편집이 키 — 순수)
 src/notify/             notifier.ts(store 구독 → 알림, 네 겹 게이트, 칠해진 테마를 실어 보냄) · Banner.tsx(알림 창을 못 만들 때의 배너) · kind.ts(권한·질문·완료 세 종류와 그 아이콘 경로 — 알림 창 페이지와 배너가 같이 쓴다) · src/assets/notify.wav
 src/toast/              알림 창 페이지(toast.html · toast.ts · toast.css): 배너와 같은 토큰, styles.css 를 같이 읽어 라이트/다크가 같다 — React 없음
 src/mini/               MiniShell.tsx(미니 모드: 스튜디오 + 상태줄)
 src/workspaces-persist.ts 터미널 탭 저장·복원(ui.json 의 workspaces)
-scripts/unit/           단위 테스트(app-update · atomic-write · backlog · contracts · declutter · delegation · env · five-hour · focus · i18n · layout · log-window · model-choices · pace · paste · patrol · profiles · project-actions · prompt · recent · release-guard · shortcuts · statusline · store · term-fit · toast-stack · transcripts · turn-git · ui-store · usage-query · walk · watcher · window-state) · furniture.ts(걷기 테스트가 쓰는 사무실 가구 배치) · temp-home.ts(로드할 때 경로를 고정하는 모듈 앞에 `HAMSTER_HOME` 을 임시 폴더로)
+scripts/unit/           단위 테스트(app-update · atomic-write · backlog · contracts · declutter · delegation · env · five-hour · focus · git-review · i18n · layout · log-window · mention · model-catalog · model-choices · pace · paste · patrol · profiles · project-actions · prompt · pty-batch · recent · release-guard · review-anchor · review-message · review-parse · shortcuts · statusline · store · term-fit · toast-stack · transcripts · turn-git · ui-store · usage-query · walk · watcher · window-state) · furniture.ts(걷기 테스트가 쓰는 사무실 가구 배치) · fixtures-models.json(CLI 2.1.355 가 준 모델 목록) · temp-home.ts(로드할 때 경로를 고정하는 모듈 앞에 `HAMSTER_HOME` 을 임시 폴더로)
 ```
 
 ## 앱이 쓰는 파일
@@ -96,6 +99,7 @@ scripts/unit/           단위 테스트(app-update · atomic-write · backlog �
 | `profiles/acc-N/` | 추가한 계정의 `CLAUDE_CONFIG_DIR` — 로그인·설정·대화 기록은 CLI 가 쓴다 |
 | `status/<sessionId>.json` · `statusline.cjs` | 사용량 연동을 켰을 때 상태줄 스크립트가 남기는 스냅샷과 그 스크립트. 7일 넘은 스냅샷은 앱이 지운다(앱 밖의 세션 것도 쌓이기만 했다) |
 | `bubble-stats.json` | 말풍선 요약의 누적 사용량 |
+| `models.json` | 계정 id → 그 계정의 Claude Code 가 마지막으로 알려 준 모델 목록(`electron/model-catalog.ts`). 켜자마자 메뉴에 쓰고, 지워도 다음에 켤 때 다시 물어 만든다 |
 | `update.log` · `boot.log` · `error.log` | 앱 업데이트의 확인·다운로드·설치·오류(최근 200줄), 부팅 구간별 시간(최근 50줄, [설계 노트](design-notes.md#새로-빌드한-뒤의-첫-실행만-느리다)), 메인 프로세스에서 아무도 못 본 오류 — 잡히지 않은 예외, 실패한 시작 단계, 죽은 렌더러(최근 200줄) |
 
 `~/.claude` 쪽에 쓰는 것은 위의 두 예외뿐이다: `settings.json` 의 `statusLine`(사용자가 연동을 켤 때)과 `CLAUDE.md` 끝의 표시된 블록(멀티 에이전트, 기본 켜짐). 둘 다 `electron/atomic-write.ts` 로 쓴다 — 임시 파일 → fsync → rename, 심볼릭 링크면 가리키는 파일을. `settings.json` 은 **읽을 수 없으면 쓰지 않고**(없는 파일만 빈 설정이다), 바꾸기 직전의 파일을 `settings.json.hamster-bak` 으로 남긴다([설계 노트](design-notes.md#설정-파일을-앱이-스스로-날리지-않게-한다)). Electron 프로필(`%APPDATA%\hamster-desk`)에는 Chromium 캐시만 있다.
@@ -110,7 +114,7 @@ scripts/unit/           단위 테스트(app-update · atomic-write · backlog �
 
 이 파일이 통째로 사라질 수 있던 네 가지 경로(못 읽은 파일을 빈 설정으로 덮어씀 · fsync 없는 rename · 깨진 파일 · 두 프로세스가 한 파일을 나눠 씀)와 각각의 수정은 [설계 노트](design-notes.md#설정-파일을-앱이-스스로-날리지-않게-한다)에 있다. 지금의 규칙만 적으면: **있는데 못 읽은 파일에는 아무것도 쓰지 않는다**(60ms 간격 8번 재시도, 쓰는 순간에도 다시 읽어 안 읽히면 2초 뒤 최대 5번), rename 전에 fsync 한다, 깨진 파일은 `ui.bak.json` 에서 읽는다, 쓰기 직전에 파일을 다시 읽어 **이 프로세스가 바꾼 키만** 얹고 목록(`recents`·`favs`)은 차이만 적용한다, 목록에 없지만 로그인이 남은 `profiles/acc-N` 은 시작할 때 되돌린다(`adoptOrphanProfiles`).
 
-기능 확장으로 늘어난 키는 전부 **추가**라 버전을 올리지 않았다. `PREFS_VERSION` 3 은 `bubbleSummary` 의 기본값이 켜짐 → 꺼짐으로 바뀐 것: 그전 파일의 `true` 는 사용자가 고른 값이 아니라 옛 기본값이라 한 번 버리고 새 기본값을 쓴다(그 뒤에 켠 것은 남는다).
+기능 확장으로 늘어난 키는 전부 **추가**라 버전을 올리지 않았다. `PREFS_VERSION` 3 은 `bubbleSummary` 의 기본값이 켜짐 → 꺼짐으로 바뀐 것: 그전 파일의 `true` 는 사용자가 고른 값이 아니라 옛 기본값이라 한 번 버리고 새 기본값을 쓴다(그 뒤에 켠 것은 남는다). `PREFS_VERSION` 5 는 `deskSide` 의 기본값이 `top` → `side` 로 바뀐 것: 그전 파일의 `top` 과, 같이 바뀐 옛 기본값 `showSidebar: false` 를 한 번 버린다(`right` 는 고른 값이라 남긴다).
 
 | 키 | 모양 | 쓰는 쪽 |
 |---|---|---|
@@ -119,19 +123,28 @@ scripts/unit/           단위 테스트(app-update · atomic-write · backlog �
 | `prefs.notify` | `{ permission, question, turnEnd, sound }` | 알림 종류별 on/off. 기본 `true, true, false, false`(턴 완료는 꺼짐 — `PREFS_VERSION` 4 에서 옛 파일의 `true` 를 한 번 버린다). 옛 파일에 일부만 있어도 기본값과 깊은 병합 |
 | `prefs.bubbleSummary` | 기본 `false` | `⋯ > 말풍선 > 요약해서 말하기`. 요약 한 번이 구독으로 Haiku 를 한 번 부르는 것이라 켤 때만 돈다 |
 | `prefs.termFont` | 10~24, 기본 14 | 터미널 글꼴 크기 |
-| `prefs.showFeedLog` | 기본 `true` | 사이드바 `말풍선 로그` 섹션 펼침 |
+| `prefs.deskSide` | `side` · `top` · `right`, 기본 `side` | 스튜디오의 자리 |
+| `prefs.showReview` · `reviewW` | 기본 `false` · 460 | 변경 검토 패널 열림과 폭(320~1100) |
+| `prefs.showAgents` · `showFeedLog` | 기본 `true` | 사이드바 `에이전트` · `활동 로그` 섹션 펼침 |
 | `prefs.restoreTabs` | 기본 `false` | `⋯ > 시작할 때 지난 탭 다시 열기`. 꺼져 있으면 앱은 **아무 터미널도 열지 않고** 시작 카드(최근 프로젝트·활성 계정·폴더 찾아보기)로 뜬다 — 스스로 터미널을 여는 앱은 아무도 고르지 않은 폴더에서, 아무도 고르지 않은 계정으로 연다. 켜면 지난 실행의 탭들이 각자의 계정으로 되돌아온다 |
-| `prefs.sideChangedH` · `sideFeedH` | 기본 `null` | 사이드바 두 섹션의 끌어 둔 높이(px). `null` = 자동 배치 |
+| `prefs.sideAgentsH` · `sideFeedH` | 기본 `null` | 사이드바 두 섹션의 끌어 둔 높이(px). `null` = 자동 배치 |
 
 `HAMSTER_PREFS` 로 설정을 강제한 실행은 새 키도 같이 잠기고, 캡처 실행(`HAMSTER_CAPTURE`)은 이 파일을 **읽기만** 한다 — `workspaces`·`window` 만이 아니라 **어느 키도** 쓰지 않는다(`setUiReadOnly`, [설계 노트](design-notes.md#설정-파일을-앱이-스스로-날리지-않게-한다)). 복원은 찍어야 하니까 하되, 되쓰지 않는다. 예전에는 탭과 창만 막혀 있어서, 캡처 실행이 `prefs` 의 버전 이관이나 스크립트 클릭으로 연 폴더(`recents`·`lastCwd`)를 사용자의 진짜 파일에 써 넣었다.
 
 ## 디자인 토큰과 스튜디오 오버레이
 
-테마 고르기(`⋯ > 테마`)는 [기능 › 테마](features.md#테마). 토큰 이름은 두 테마가 똑같아서 규칙은 한 벌만 있으면 된다 — `:root` 가 라이트, `:root[data-theme='dark']` 가 다크 값을 덮는다. 라이트는 종이 같은 흰 표면(`--surface`)에 회녹색 배경(`--bg`)과 **클로드의 테라코타 주황**을 강조색으로 쓴다 — `--accent #b04f2c`. 클로드의 `#d97757` 그대로가 아닌 이유는 이 토큰이 버튼 바탕만이 아니라 흰 바탕 위의 11px 배지 글자와 아이콘 색이기도 해서다: `#d97757` 은 흰 바탕에서 3.1:1 밖에 안 나오므로 색상·채도는 그대로 두고 명도만 내렸다(흰 바탕 5.3:1, `--accent-soft #faede8` 위 4.6:1). 다크는 이끼색 표면(`--surface #161b18`)에 한 단 밝은 주황(`--accent #e0855f`, 표면 위 6.5:1)이다. 강조색 **위에** 얹는 글자는 `--on-accent` 로, 라이트에서는 흰색(5.3:1)이지만 다크에서는 따뜻한 검정 `#2a1710`(6.3:1)이다(밝은 주황 위의 흰 글자는 2.6:1 밖에 안 나온다). **초록은 상태색으로만 남았다**(`--ok`, 라이트 `#559a70` · 다크 `#6dbb8c`): 사용량·컨텍스트 게이지의 `<70%` 칸과 바뀐 파일의 `+N`, 알림 카드의 `턴 완료` 띠가 그것이다 — "괜찮다"는 뜻이지 앱의 표식이 아니고, 이것까지 주황이면 바로 옆 단계의 주의색(호박색)과 구분이 안 된다. `--ok` 는 **채움 색**이다(흰 바탕 3.4:1, 호버한 행 위 3.0:1 — 칸·띠에는 충분하지만 글자에는 모자란다). `+12` 같은 **글자**와 작은 아이콘은 글자용 짝 `--ok-text` 로 쓴다(라이트 `#36704f` — 흰 바탕 5.9:1 · `--surface-2` 5.2:1 · `--surface-3` 4.8:1, 다크는 `--ok` 그대로 7.6:1). diff 의 초록 바탕(`--diff-new-*`)도 그대로다. 작업 중을 뜻하는 점(탭·스튜디오 헤더·명패)은 강조색 주황이다. 본문 글자는 자기 표면에서 최소 4.5:1 — 라이트 `--text` 16.7:1 · `--text-2` 6.6:1 · `--text-3` 4.8:1, 다크 `--text` 15.3:1 · `--text-2` 9.3:1 · `--text-3` 5.7:1. 색만으로 상태를 말하는 곳은 없다(게이지에는 늘 숫자가 붙는다). 타이포는 11/12/13/15px 네 단만 쓰고, 숫자는 `tnum` 으로 폭을 고정한다. 한글이 들어가는 좁은 상자(환영 카드·말풍선)는 `word-break: keep-all` 이라 어절 단위로만 끊는다 — 기본값이면 214px 카드에서 `실행 / 하거나` 처럼 낱말 가운데가 갈라진다. 긴 경로·URL 은 같이 준 `overflow-wrap: anywhere` 가 받아 낸다. 폰트는 CSP(`font-src 'self' data:`)가 외부 폰트를 막으므로 시스템 폰트(Pretendard → system-ui → Malgun Gothic)만 쓴다.
+테마 고르기(`⋯ > 테마`)는 [기능 › 테마](features.md#테마). 토큰 이름은 두 테마가 똑같아서 규칙은 한 벌만 있으면 된다 — `:root` 가 라이트, `:root[data-theme='dark']` 가 다크 값을 덮는다(`src/styles.css`).
 
-**3D 씬은 두 테마 모두 밝다** — 모래와 바다를 어둡게 칠할 수는 없으니까. 그래서 그 위에 뜨는 DOM 오버레이는 표면 토큰이 아니라 **전용 토큰 한 벌**을 쓴다: `--overlay-bg`/`--overlay-bg-strong`(반투명 패널·헤더 그라데이션) · `--overlay-line` · `--overlay-shadow`(그림자 **색**) · `--overlay-text`/`--overlay-text-2` · `--bubble-bg`/`--bubble-text`/`--bubble-dim`/`--bubble-warn-bg`/`--bubble-name-bg` · `--plate-bg`/`--plate-line`. 라이트에서는 흰 반투명 + 크림색 말풍선, 다크에서는 **어두운 반투명 + 밝은 글자**다(반전이 아니라 밝은 배경 위의 어두운 칩). 실측으로 하늘·모래·데크 어느 배경에 얹혀도 본문은 5.7:1 이상 나온다.
+**단색이다.** 라이트는 종이 위의 먹(`--surface #fbfbfb` · `--text #1b1d1f`), 다크는 그 반대(`#17191b` · `#eceeef`)이고, 강조색(`--accent`)과 고른 것(`--sel`)도 같은 먹색이다. 색은 뜻이 있을 때만 나온다: 추가·삭제(`--ok-text` · `--danger`, diff 바탕 `--diff-new-bg` · `--diff-old-bg`), 주의(`--warn`), 정보(`--info`), 그리고 "Claude 가 일하는 중"(`--signal`, 노란 점 — 글자에는 쓰지 않는다). 70% 아래의 게이지는 아무 일도 없으니 색도 없다(`--gauge`).
 
-**아이콘은 전부 인라인 SVG**(`src/widgets/icons.tsx`): 16×16 viewBox, `currentColor` 스트로크 1.5px 라인 아이콘 한 벌(`IconSidebar` `IconPlus` `IconClose` `IconHome` `IconCheck` `IconStar` `IconSearch` `IconFolder` `IconFile` `IconChevron` `IconMore` `IconMinus` `IconTarget` `IconMap` `IconExternal` `IconRefresh` `IconDownload` `IconBranch`). 버튼은 글자색만 정하면 되고, 아이콘은 `aria-hidden` 이라 이름표는 `aria-label` 이 갖는다. 예외는 제품의 표식인 🐹 둘 — 앱 브랜드와 "Claude Code 가 아는 폴더" 표시 — 뿐이다.
+- **면은 셋**: 뒤 바탕 `--bg`, 판 `--surface`(상단 바·사이드바·검토 패널), 떠 있는 것 `--pop-bg`(팝오버, 그림자 `--shadow-pop`). 나란한 판 사이는 그림자나 틈이 아니라 1px 선(`--line`)이다. 판 위의 단추는 `--fill`, 올리거나 고르면 `--fill-2`.
+- **누르는 것**은 한 규칙(`:where(.tab, .icon-btn, …)`)이 모양을 갖고, 각자는 `--slab`(바탕)과 `--slab-line`(테두리)만 정한다. `:where()` 라 특이도가 0 이어서, 먼저 읽히는 기능별 CSS 도 이긴다. **모서리 반경은 어디에도 없다**: 판도 단추도 상태 표시도 각진 사각형이고, 고른 탭은 아래쪽 2px 막대, 고른 파일은 왼쪽 2px 막대가 말한다.
+- **대비**: 본문은 자기 표면에서 4.5:1 이상 — `--text-2` 라이트 8.7 · 다크 9.4, 가장 흐린 `--text-3` 라이트 5.9 · 다크 6.8(고른 줄 위에서도 4.7 이상), diff 글자는 두 바탕 모두 10.7 이상. 색만으로 상태를 말하는 곳은 없다(게이지에는 숫자가, 파일 상태에는 글자가 붙는다).
+- 타이포는 11/12/13/15px 네 단과 그 사이 반 단, 숫자는 `tnum` 으로 폭을 고정한다. 코드는 `--mono`(Cascadia Mono → Consolas → D2Coding → 맑은 고딕) — 한글 글꼴을 적어 두지 않으면 Windows 가 비트맵 글꼴로 그린다. 한글이 들어가는 좁은 상자는 `word-break: keep-all` 이라 어절 단위로만 끊고, 긴 경로·URL 은 `overflow-wrap: anywhere` 가 받아 낸다. CSP(`font-src 'self' data:`)가 외부 폰트를 막으므로 시스템 폰트만 쓴다.
+
+**3D 씬은 두 테마 모두 밝다** — 모래와 바다를 어둡게 칠할 수는 없으니까. 그래서 큰 스튜디오 위에 뜨는 것만 얇은 판(`--plate` · `--plate-strong`)을 깐다. 하늘·모래·데크 어디에 얹혀도 본문이 4.5:1 을 넘는 농도다. 뒤를 흐리는 `backdrop-filter` 는 쓰지 않는다 — 계속 다시 그려지는 캔버스 위에서는 프레임마다 GPU 를 한 번 더 쓴다.
+
+**아이콘은 전부 인라인 SVG**(`src/widgets/icons.tsx`): 16×16 viewBox, `currentColor` 스트로크 1.5px 라인 아이콘 한 벌(`IconSidebar` `IconPlus` `IconClose` `IconHome` `IconCheck` `IconStar` `IconSearch` `IconFolder` `IconFile` `IconChevron` `IconMore` `IconMinus` `IconTarget` `IconMap` `IconExternal` `IconRefresh` `IconDownload` `IconBranch` `IconWiden`). 버튼은 글자색만 정하면 되고, 아이콘은 `aria-hidden` 이라 이름표는 `aria-label` 이 갖는다. 예외는 제품의 표식인 🐹 둘 — 앱 브랜드와 "Claude Code 가 아는 폴더" 표시 — 뿐이다.
 
 ## 부팅
 

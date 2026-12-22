@@ -30,7 +30,7 @@ export function TurnToast() {
         onClick={() => {
           // what the card is a summary *of* is the changed-file list; open it where it lives
           setActiveTab(toast.tab)
-          setPrefs({ showSidebar: true, showLog: true })
+          setPrefs({ showReview: true })
           setToast(null)
         }}
       >

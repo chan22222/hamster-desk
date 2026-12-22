@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { externalSessions, freezePrefs, hydrateUi, runInTerminal, sessionForTab, setDebugClick, useDesk, type SessionState, type Workspace } from './store'
+import { externalSessions, freezePrefs, gitKey, hydrateUi, runInTerminal, sessionForTab, setDebugClick, useDesk, type SessionState, type Workspace } from './store'
 import { setLang, useUi, type UiStrings } from './i18n'
 import { DeskStudio } from './desk/DeskStudio'
 import { useFold } from './desk/useFold'
 import { TerminalPane } from './Terminal'
 import { Sidebar } from './sidebar/Sidebar'
+import { mentionOf } from './sidebar/mention'
+import { pasteToSession } from './term/live'
+import { Boundary } from './widgets/Boundary'
 import { baseName, cdCommand, rememberRecent, setLastCwd } from './sidebar/recent'
 import { UsageMeters } from './widgets/Usage'
 import { UpdatePill } from './widgets/Version'
@@ -14,7 +17,7 @@ import { MoreMenu } from './widgets/MoreMenu'
 import { PlusMenu, StartCard } from './widgets/PlusMenu'
 import { Popover } from './widgets/Popover'
 import { usePainted } from './widgets/theme'
-import { IconClose, IconSidebar } from './widgets/icons'
+import { IconBranch, IconClose, IconSidebar } from './widgets/icons'
 import { revealIn, useHScroll } from './widgets/hscroll'
 import { wrapStep } from './widgets/focus'
 import { startReplay } from './dev/replay-driver'
@@ -28,7 +31,8 @@ import { AccountBadge, AccountGate, useAccountsRefresh } from './accounts/Accoun
 import { TurnToast } from './log/TurnToast'
 import { Banner } from './notify/Banner'
 import { MiniShell } from './mini/MiniShell'
-import { dragRange, STUDIO_H, STUDIO_W, studioSize } from './layout'
+import { ReviewPanel } from './review/ReviewPanel'
+import { dragRange, REVIEW_W, reviewSize, SPLITTER, STUDIO_H, STUDIO_W, studioSize } from './layout'
 
 /**
  * What a tab says, on two lines. The conversation title has the upper line to itself — the chips
@@ -217,6 +221,21 @@ function TabStrip({ onOpen, onShowSidebar }: { onOpen: (dir: string) => void; on
   )
 }
 
+/** `변경 검토 5`: opens the review panel. The number is the tab's own git reading (src/git/useGit.ts), so it costs nothing. */
+function ReviewButton({ cwd }: { cwd: string | null }) {
+  const u = useUi()
+  const on = useDesk((s) => s.prefs.showReview)
+  const setPrefs = useDesk((s) => s.setPrefs)
+  const n = useDesk((s) => (cwd ? s.git[gitKey(cwd)]?.changed ?? 0 : 0))
+  return (
+    <button className={`pill pill-fold review-btn ${on ? 'is-open' : ''}`} data-debug-click="review" aria-pressed={on} title={u.review.tip} aria-label={u.review.title} onClick={() => setPrefs({ showReview: !on })}>
+      <IconBranch size={13} />
+      <span className="pill-text">{u.review.title}</span>
+      {n > 0 && <b>{n}</b>}
+    </button>
+  )
+}
+
 export default function App() {
   const u = useUi()
   const apply = useDesk((s) => s.apply)
@@ -238,6 +257,15 @@ export default function App() {
   const [booting, setBooting] = useState(() => !!window.desk)
   const colRef = useRef<HTMLDivElement>(null)
   const [col, setCol] = useState({ w: 0, h: 0 })
+  const [winW, setWinW] = useState(() => window.innerWidth)
+  /** the review panel's `넓게 보기`: over the terminal for as long as it is being read, so not a preference */
+  const [wide, setWide] = useState(false)
+  const closeReview = (): void => useDesk.getState().setPrefs({ showReview: false })
+  // the button, the shortcut and the panel's own ✕ all close it; whichever it was, it opens narrow again
+  const reviewShown = useDesk((s) => s.prefs.showReview)
+  useEffect(() => {
+    if (!reviewShown) setWide(false)
+  }, [reviewShown])
   // a capture run (src/dev/debug.ts) has nobody to answer a dialog: the account question stays away
   const [captureRun, setCaptureRun] = useState(false)
 
@@ -332,6 +360,12 @@ export default function App() {
     return () => ro.disconnect()
   }, [])
 
+  useEffect(() => {
+    const read = (): void => setWinW(window.innerWidth)
+    window.addEventListener('resize', read)
+    return () => window.removeEventListener('resize', read)
+  }, [])
+
   useGlobalShortcuts()
   useAccountsRefresh()
 
@@ -349,7 +383,16 @@ export default function App() {
    * with no claude in it: typed into claude, the `cd` would be a prompt. A session is dropped the
    * moment claude exits (`session_gone`), so "there is a session for this tab" is exactly that.
    */
-  const moveWhy = !activeWs || activeWs.ptyId === null ? u.tabs.noFrontTerminal : active ? u.tabs.cannotMoveRunning : null
+  const canMove = !!activeWs && activeWs.ptyId !== null && !active
+  /** the browser's `@`: the file, named the way Claude's prompt names one, from this tab's folder. Answers why not, or null. */
+  const mentionFile = async (path: string): Promise<string | null> => {
+    const ptyId = activeWs?.ptyId ?? null
+    if (!activeWs || ptyId === null || !active) return u.review.sendNoClaude
+    if (useDesk.getState().ptyWaiting[ptyId]) return u.session.waiting // it would go into the question, not the prompt
+    if (!(await pasteToSession(ptyId, active.info.pid, mentionOf(path, activeWs.cwd)))) return u.review.sendNoClaude
+    useDesk.getState().requestTerminalFocus(ptyId)
+    return null
+  }
   const moveTerminal = (dir: string): void => {
     if (!activeWs || activeWs.ptyId === null || active) return
     setLastCwd(dir)
@@ -375,7 +418,9 @@ export default function App() {
     useDesk.getState().addWorkspace(cwd, u.tabs.updateTab, 'claude update')
   }
 
-  const beside = prefs.deskSide === 'right'
+  // the browser preview is about the studio, so there it is always the large one
+  const place = window.desk ? prefs.deskSide : 'top'
+  const beside = place === 'right'
   // the studio's size on screen: the saved one, as far as the terminal's minimum allows (src/layout.ts)
   const deskW = studioSize('w', prefs.deskW, col.w)
   const deskH = studioSize('h', prefs.deskH, col.h)
@@ -388,32 +433,38 @@ export default function App() {
    */
   const onDrag = (e: React.MouseEvent): void => {
     e.preventDefault()
-    const side = prefs.deskSide
-    const start = side === 'right' ? e.clientX : e.clientY
-    const from = side === 'right' ? deskW : deskH
-    const { lo, hi } = side === 'right' ? dragRange('w', col.w) : dragRange('h', col.h)
+    const start = beside ? e.clientX : e.clientY
+    const from = beside ? deskW : deskH
+    const { lo, hi } = beside ? dragRange('w', col.w) : dragRange('h', col.h)
     let v = from
     const move = (ev: MouseEvent): void => {
       // the studio sits to the *right* of the terminal, so dragging left widens it
-      const delta = side === 'right' ? start - ev.clientX : ev.clientY - start
+      const delta = beside ? start - ev.clientX : ev.clientY - start
       v = Math.round(Math.max(lo, Math.min(hi, from + delta)))
-      useDesk.setState((s) => ({ prefs: { ...s.prefs, ...(side === 'right' ? { deskW: v } : { deskH: v }) } }))
+      useDesk.setState((s) => ({ prefs: { ...s.prefs, ...(beside ? { deskW: v } : { deskH: v }) } }))
     }
     const up = (): void => {
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', up)
-      setPrefs(side === 'right' ? { deskW: v } : { deskH: v })
+      setPrefs(beside ? { deskW: v } : { deskH: v })
     }
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
   }
 
-  const resetSplit = (): void => setPrefs(prefs.deskSide === 'right' ? { deskW: STUDIO_W.def } : { deskH: STUDIO_H.def })
+  const resetSplit = (): void => setPrefs(beside ? { deskW: STUDIO_W.def } : { deskH: STUDIO_H.def })
 
   // Folding the studio away blows it up first, unfolding builds it back (src/desk/fold.ts): the
   // studio stays mounted through the blast after `folded` has flipped, so what gates it is this
   // clock's answer, not the preference itself. The saved value arriving at boot is not a flip.
-  const fold = useFold(prefs.folded, booting)
+  // In the sidebar it is a small window that simply comes and goes (src/sidebar/Agents.tsx), so for
+  // this clock the large one is folded, and moving it between the two places is a cut (`silent`).
+  const large = place !== 'side'
+  const wasLarge = useRef(large)
+  const fold = useFold(prefs.folded || !large, booting || wasLarge.current !== large)
+  useEffect(() => {
+    wasLarge.current = large
+  }, [large])
   const keep = useMemo(() => (beside ? { w: deskW, h: Math.max(1, col.h) } : { w: null, h: deskH }), [beside, deskW, deskH, col.h])
   const splitter = (
     <div
@@ -438,6 +489,27 @@ export default function App() {
     />
   )
 
+  const leftW = prefs.showSidebar ? prefs.sidebarW : 0
+  const review = prefs.showReview && !!window.desk
+  const { w: reviewW, cover } = reviewSize(prefs.reviewW, winW - leftW - (beside && fold.shown ? deskW + SPLITTER : 0))
+  /** The review panel's left edge: the same rule as the splitters, straight to the store and saved once. */
+  const onReviewDrag = (e: React.MouseEvent): void => {
+    e.preventDefault()
+    const start = e.clientX
+    let v = reviewW
+    const move = (ev: MouseEvent): void => {
+      v = Math.round(Math.max(REVIEW_W.min, Math.min(REVIEW_W.max, reviewW + start - ev.clientX)))
+      useDesk.setState((s) => ({ prefs: { ...s.prefs, reviewW: v } }))
+    }
+    const up = (): void => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      setPrefs({ reviewW: v })
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }
+
   /*
    * Mini mode does *not* replace the tree. `TerminalPane` kills its pty when it unmounts, so
    * swapping the whole app out would take every shell — and the claude running in it — down with
@@ -457,14 +529,15 @@ export default function App() {
         <span className="bar-sep" />
         <TabStrip onOpen={openTerminal} onShowSidebar={() => setPrefs({ showSidebar: true })} />
         <div className="status">
+          {!!window.desk && <ReviewButton cwd={activeWs?.cwd ?? null} />}
           <UsageMeters />
           <UpdatePill onUpdate={runUpdate} />
           <AppUpdatePill />
           <MoreMenu onUpdate={runUpdate} />
         </div>
       </header>
-      <div className="body">
-        {prefs.showSidebar && <Sidebar start={activeWs?.cwd ?? workspaces[0]?.cwd ?? ''} session={active} onOpen={openTerminal} onMove={moveTerminal} moveWhy={moveWhy} onRun={runInFolder} />}
+      <div className="body" style={{ ['--left-w' as string]: `${leftW}px` }}>
+        {prefs.showSidebar && <Sidebar start={activeWs?.cwd ?? workspaces[0]?.cwd ?? ''} front={activeWs?.cwd ?? null} session={active} onOpen={openTerminal} onMove={canMove ? moveTerminal : null} onMention={mentionFile} onRun={runInFolder} scene={!large && !fold.shown && !prefs.folded && !mini} />}
         <div ref={colRef} className={`column ${beside ? 'is-beside' : ''}`} style={{ ['--desk-w' as string]: `${beside && fold.collapsed ? 0 : deskW}px` }}>
           <Banner />
           {!mini && fold.shown && !beside && (
@@ -496,6 +569,30 @@ export default function App() {
           )}
           <TurnToast />
         </div>
+        {review && (
+          <Boundary
+            fallback={(e) => (
+              <aside className="review" style={{ width: reviewW }}>
+                <p className="rv-note warn-line">{u.review.failed(e.message)}</p>
+                <button className="rv-btn" onClick={closeReview}>
+                  {u.common.close}
+                </button>
+              </aside>
+            )}
+          >
+            <ReviewPanel
+              ws={activeWs}
+              session={active}
+              width={reviewW}
+              narrow={cover}
+              wide={wide}
+              onWide={setWide}
+              onClose={closeReview}
+              onResize={onReviewDrag}
+              onResizeReset={() => setPrefs({ reviewW: REVIEW_W.def })}
+            />
+          </Boundary>
+        )}
       </div>
       {/* asks once per start as soon as the check finds a newer version; the mini window has no room for it */}
       {!mini && !booting && <AppUpdatePrompt />}

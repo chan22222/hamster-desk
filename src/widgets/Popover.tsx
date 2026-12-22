@@ -38,7 +38,7 @@ interface PopoverProps {
  */
 export function Popover({ label, className = '', title, ariaLabel, disabled, width, tabIndex, debugClick, onOpenChange, children }: PopoverProps) {
   const [open, setOpen] = useState(false)
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; room: number } | null>(null)
   const btnRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   /** the focus has been moved in for this opening */
@@ -66,7 +66,12 @@ export function Popover({ label, className = '', title, ariaLabel, disabled, wid
     const r = btn.getBoundingClientRect()
     const w = panel.offsetWidth
     const left = r.left + w > window.innerWidth - 8 ? Math.max(8, r.right - w) : Math.max(8, r.left)
-    setPos({ left, top: Math.round(r.bottom + 6) })
+    // Under the button, unless it does not fit there and there is more room above (a button low in
+    // the sidebar): either way the panel scrolls inside what is left of the window.
+    const below = window.innerHeight - r.bottom - 14
+    const above = r.top - 14
+    if (panel.scrollHeight > below && above > below) setPos({ left, bottom: Math.round(window.innerHeight - r.top + 6), room: Math.floor(above) })
+    else setPos({ left, top: Math.round(r.bottom + 6), room: Math.floor(below) })
   }, [open, width])
 
   // Only once the panel is placed: until then it is `visibility: hidden`, and a hidden control
@@ -141,12 +146,13 @@ export function Popover({ label, className = '', title, ariaLabel, disabled, wid
           onFocus={(e) => followFocus(e.target)}
           style={{
             left: pos?.left ?? 0,
-            top: pos?.top ?? 0,
+            top: pos ? pos.top : 0,
+            bottom: pos?.bottom,
             width,
             // an explicit width wins over the stylesheet's 320px cap, but never the window
             maxWidth: width === undefined ? undefined : `min(${width}px, calc(100vw - 16px))`,
             visibility: pos ? 'visible' : 'hidden',
-            maxHeight: `calc(100vh - ${pos?.top ?? 0}px - 8px)`,
+            maxHeight: pos ? pos.room : undefined,
             overflowX: 'hidden',
             overflowY: 'auto',
           }}

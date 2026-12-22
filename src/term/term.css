@@ -24,9 +24,7 @@
   align-items: center;
   gap: 2px;
   padding: 3px 4px 3px 7px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--pop-bg);
   box-shadow: var(--shadow-pop);
 }
 
@@ -58,14 +56,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
+  width: 26px;
   height: 22px;
   flex: none;
-  border-radius: var(--radius);
   color: var(--text-2);
   font-size: 11px;
 }
-.ts-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.ts-btn:hover:not(:disabled) { --slab: var(--fill-2); color: var(--text); }
 .ts-btn:disabled { opacity: 0.4; cursor: default; }
-.ts-case { width: 24px; font-weight: 500; }
-.ts-case.is-on { background: var(--accent-soft); color: var(--accent); }
+.ts-case { width: 28px; font-weight: 600; }
+.ts-case.is-on { --slab: var(--sel); color: var(--on-sel); }

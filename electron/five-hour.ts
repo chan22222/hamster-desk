@@ -155,6 +155,8 @@ function runClaude(configDir: string | null, signal: AbortSignal): Promise<strin
     '-p',
     '--model',
     'haiku',
+    '--effort',
+    'low',
     '--no-session-persistence',
     '--disable-slash-commands',
     '--tools',

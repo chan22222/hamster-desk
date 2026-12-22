@@ -2,12 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { createPortal } from 'react-dom'
 import type { LogItem, ProjectActionGroup, ProjectInfo } from '@shared/events'
 import { useUi } from '../i18n'
-import { explorerDir, favDirs, isFav, lastCwd, toggleFav } from './recent'
-import { changedFiles } from '../log/changed'
-import { FileLog } from '../log/FileLog'
+import { baseName, dirKey, explorerDir, favDirs, isFav, lastCwd, toggleFav } from './recent'
+import { Agents } from './Agents'
 import { FeedLog } from '../log/FeedLog'
 import { useDesk, type SessionState } from '../store'
-import { IconBranch, IconChevron, IconClose, IconFile, IconFolder, IconMore, IconPlay, IconSearch, IconStar } from '../widgets/icons'
+import { IconBranch, IconChevron, IconClose, IconFile, IconFolder, IconPlay, IconPlus, IconSearch, IconStar, IconTarget } from '../widgets/icons'
 import { Popover } from '../widgets/Popover'
 import { arrowInMenu, listStep, rove } from '../widgets/focus'
 
@@ -79,8 +78,7 @@ function splitCommand(command: string): [string, string] {
 /**
  * `실행 ▾`: the commands the current folder takes, by what it is (electron/project-actions.ts). One
  * pill under the actions row rather than a fourth button in it — at the default sidebar width the
- * row has nothing to spare (two text buttons and three icons), and `터미널 새 탭` would have lost
- * its tail. The pill names what was
+ * row has nothing to spare. The pill names what was
  * found (`Node · pnpm · Vite`), so a folder's kind shows without opening anything; the menu repeats
  * it above the groups, and each row is the label with the exact command to be typed on the right.
  */
@@ -210,6 +208,77 @@ function FileMenu({ x, y, from, onClose, children }: { x: number; y: number; fro
   )
 }
 
+/**
+ * Where the browser is, in one line, and every other place to go from there: the folders above, the
+ * starred ones, the drives, the system's own picker. The path used to be spelled out as links beside
+ * a drive list, which took three lines of a 248px sidebar for something read far more often than used.
+ */
+function PlaceButton({ cur, drives, favs, onGo, onBrowse }: { cur: string; drives: string[]; favs: string[]; onGo: (dir: string) => void; onBrowse: () => void }) {
+  const u = useUi()
+  const above = crumbs(cur).slice(0, -1).reverse()
+  const drive = cur.slice(0, 3).toUpperCase()
+  const groups = [
+    { id: 'above', label: u.sidebar.above, rows: above.map((c) => ({ path: c.path, name: c.label, note: '' })) },
+    { id: 'favs', label: u.sidebar.favorites, rows: favs.filter((p) => dirKey(p) !== dirKey(cur)).map((p) => ({ path: p, name: baseName(p), note: p })) },
+    { id: 'drives', label: u.sidebar.drives, rows: drives.length > 1 ? drives.filter((d) => d.toUpperCase() !== drive).map((d) => ({ path: d, name: d, note: '' })) : [] },
+  ].filter((g) => g.rows.length > 0)
+  const label = (
+    <>
+      <IconFolder size={14} />
+      <span className="side-place-name">{baseName(cur)}</span>
+      <span className="side-place-path">
+        <bdi>{above[0]?.path ?? ''}</bdi>
+      </span>
+      <IconChevron dir="down" size={12} />
+    </>
+  )
+  return (
+    <Popover className="side-place" label={label} title={`${cur}\n${u.sidebar.jump}`} ariaLabel={`${baseName(cur)} — ${u.sidebar.jump}`} width={280} debugClick="place">
+      {(close) => (
+        <div className="pop-body place-menu" role="menu" aria-label={u.sidebar.jump}>
+          {groups.map((g) => (
+            <div key={g.id} role="group" aria-label={g.label}>
+              <div className="run-head" aria-hidden="true">
+                {g.label}
+              </div>
+              {g.rows.map((r) => (
+                <button
+                  key={r.path}
+                  className="pop-item"
+                  role="menuitem"
+                  title={r.path}
+                  onClick={() => {
+                    onGo(r.path)
+                    close()
+                  }}
+                >
+                  <span className="place-name">{r.name}</span>
+                  {r.note && (
+                    <span className="side-place-path">
+                      <bdi>{r.note}</bdi>
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          ))}
+          <hr className="pop-line" />
+          <button
+            className="pop-item"
+            role="menuitem"
+            onClick={() => {
+              onBrowse()
+              close()
+            }}
+          >
+            {u.sidebar.browse}…
+          </button>
+        </div>
+      )}
+    </Popover>
+  )
+}
+
 /** what the bubble log gets while there is no session: the same empty ones every time, which it does not render again for */
 const NO_LOG: LogItem[] = []
 const NO_HAMSTERS: SessionState['hamsters'] = {}
@@ -223,7 +292,7 @@ export const SECTION_MIN = 84
 const SIDE_RESERVE = 180
 
 /** which preference holds a section's dragged height */
-type SectionHeightKey = 'sideChangedH' | 'sideFeedH'
+type SectionHeightKey = 'sideAgentsH' | 'sideFeedH'
 
 function Section({
   title,
@@ -315,14 +384,13 @@ function Section({
 }
 
 /**
- * The left sidebar: what this session changed, and a plain file browser under it. Recent projects
+ * The left sidebar: who is working in this session, what they did, and a plain file browser under it. Recent projects
  * used to sit on top; they moved to the `+` menu, where you are actually starting something.
  *
  * `start` is the folder of the terminal in front ('' while there is none), and the browser follows
- * it: a terminal opened through the folder picker, a recent project, a favourite, `터미널 새 탭`
- * or a double-clicked folder moves the browser there — `터미널 이동` too, since it changes the
- * tab's folder — and so does switching to a tab of
- * another folder. It used to read `start` once, when it mounted — and it mounts with the start
+ * it: a terminal opened through the folder picker, a recent project, a favourite or a folder's
+ * `새 터미널` moves the browser there — `지금 터미널을 여기로` too, since it changes the tab's
+ * folder — and so does switching to a tab of another folder. It used to read `start` once, when it mounted — and it mounts with the start
  * card, before any tab exists, so `start` was '' and the listing of '' is the process's working
  * directory: the install folder of the packaged app, the repository of `npx electron .`. The
  * user's own words: "cli 는 그 폴더로 켜지는데 왼쪽은 계속 hamster 데스크 설치쪽으로 감".
@@ -332,20 +400,29 @@ function Section({
 export function Sidebar({
   start,
   session,
+  front,
   onOpen,
   onMove,
-  moveWhy,
+  onMention,
   onRun,
+  scene,
 }: {
   start: string
+  /** the folder of the terminal in front; null while there is none (`start` then keeps the last one's) */
+  front: string | null
   session: SessionState | null
-  /** `터미널 새 탭`: a terminal of the folder's own */
+  /** `이 폴더에서 새 터미널`: a terminal of the folder's own, in a new tab */
   onOpen: (dir: string) => void
-  /** `터미널 이동`: the terminal in front goes to the folder (App types the `cd` and moves the tab with it) */
-  onMove: (dir: string) => void
-  /** why the move is not possible right now (no terminal in front, claude running in it), or null */
-  moveWhy: string | null
+  /**
+   * `지금 터미널을 여기로`: the terminal in front goes to the folder (App types the `cd` and moves
+   * the tab with it). Null while it cannot: no terminal in front, or claude running in it.
+   */
+  onMove: ((dir: string) => void) | null
+  /** the file goes into Claude's prompt as an `@` mention; answers why it could not, or null */
+  onMention: (path: string) => Promise<string | null>
   onRun?: (dir: string, command: string) => void
+  /** the hamsters in their small window above the agents (App.tsx decides: there is one renderer) */
+  scene: boolean
 }) {
   const u = useUi()
   const prefs = useDesk((s) => s.prefs)
@@ -363,18 +440,15 @@ export function Sidebar({
   const [filter, setFilter] = useState('')
   const [loading, setLoading] = useState(false)
   /** the file menu, where it opens, and what gets the focus back when it closes */
-  const [menu, setMenu] = useState<{ x: number; y: number; path: string; from: HTMLElement | null } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string; dir: boolean; from: HTMLElement | null } | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   /** the browser row that holds the list's one Tab stop (↑ ↓ move it) */
   const [cursor, setCursor] = useState(0)
   const rowsRef = useRef<HTMLDivElement>(null)
+  const openRef = useRef<HTMLButtonElement>(null)
+  /** the file the last single click was on: only a double click that began there may open it */
+  const clicked = useRef('')
   const filterRef = useRef<HTMLInputElement>(null)
-  // Once per new edit, for the count on the section and the list in it alike. The session itself
-  // is new with every event of it, so it is its parts the two lists get: they render again when
-  // their own part does.
-  const edits = session?.edits
-  const files = useMemo(() => (edits ? changedFiles(edits, u.common.mainHamster) : null), [edits, u])
-  const changed = files?.length ?? 0
   const logged = session?.log.length ?? 0
 
   const go = async (p: string): Promise<void> => {
@@ -461,16 +535,9 @@ export function Sidebar({
     ...(listing?.files ?? []).filter((f) => match(f.name)).map((entry) => ({ kind: 'file' as const, entry })),
   ]
   const stop = Math.min(cursor, Math.max(0, rows.length - 1))
-  // `터미널 이동` wears the accent while it can be pressed. While it cannot — claude runs in the
-  // terminal in front, or there is none, which is most of the time — the accent goes to the button
-  // that works, and why the other does not is a line under them: a tooltip on a disabled button is
-  // out of reach of the keyboard, and was the only place that said it.
-  const canMove = !moveWhy
-  // At the default 248px, two words and three icons on one line left each word ~50px, and
-  // `터미널 이동` · `Nouvel onglet` · `Новая вкладка` all lost their tails. Narrower than this the
-  // words get a line of their own and the icons the next (styles.css `.sidebar.is-narrow`). The
-  // width is the user's own preference, so it is known here without measuring anything.
-  const narrow = prefs.sidebarW < 340
+  // Away from the terminal's own folder is when opening one here is the point, so that is when the
+  // button is filled in and the ways to bring the two together again show up under it.
+  const away = front === null || dirKey(cur) !== dirKey(front)
 
   const focusRow = (i: number): void => {
     setCursor(i)
@@ -482,20 +549,21 @@ export function Sidebar({
     else void openFile(r.entry.path)
   }
   /** the file menu: from a right-click where it was, from the keyboard under the row */
-  const openMenu = (path: string, el: HTMLElement, at?: { x: number; y: number }): void => {
+  const openMenu = (r: BrowseRow, el: HTMLElement, at?: { x: number; y: number }): void => {
     const b = el.getBoundingClientRect()
     const inside = at && at.x >= b.left && at.x <= b.right && at.y >= b.top && at.y <= b.bottom
-    setMenu({ x: inside ? at.x : b.left + 24, y: inside ? at.y : b.bottom, path, from: el })
+    setMenu({ x: inside ? at.x : b.left + 24, y: inside ? at.y : b.bottom, path: r.entry.path, dir: r.kind === 'dir', from: el })
   }
+  const mention = (path: string): void => void onMention(path).then(setNotice)
   const closeMenu = (): void => {
     const from = menu?.from
     setMenu(null)
     if (from?.isConnected) from.focus()
   }
   const onRowKey = (e: ReactKeyboardEvent<HTMLButtonElement>, i: number, r: BrowseRow): void => {
-    if (r.kind === 'file' && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       e.preventDefault()
-      openMenu(r.entry.path, e.currentTarget)
+      openMenu(r, e.currentTarget)
       return
     }
     if (r.kind === 'file' && e.key === 'Enter') {
@@ -511,17 +579,17 @@ export function Sidebar({
   }
 
   return (
-    <aside className={`sidebar ${narrow ? 'is-narrow' : ''}`} style={{ width: prefs.sidebarW }}>
+    <aside className="sidebar" style={{ width: prefs.sidebarW }}>
       <Section
-        title={u.sidebar.changedFiles}
-        count={changed}
-        className="side-changed"
-        heightKey="sideChangedH"
-        open={prefs.showLog}
-        onToggle={() => setPrefs({ showLog: !prefs.showLog })}
-        empty={changed === 0}
+        title={u.sidebar.agents}
+        count={session?.order.length ?? 0}
+        className="side-agents"
+        heightKey="sideAgentsH"
+        open={prefs.showAgents}
+        onToggle={() => setPrefs({ showAgents: !prefs.showAgents })}
+        empty={!session}
       >
-        <FileLog files={files} cwd={session?.info.cwd ?? ''} />
+        {session && <Agents session={session} scene={scene} />}
       </Section>
 
       <Section
@@ -537,47 +605,44 @@ export function Sidebar({
       </Section>
 
       <Section title={u.sidebar.explore} className="side-browse" open={prefs.showExplorer} onToggle={() => setPrefs({ showExplorer: !prefs.showExplorer })}>
-        <div className="side-crumbs">
-          {drives.length > 1 && (
-            <select value={cur.slice(0, 3).toUpperCase()} onChange={(e) => void go(e.target.value)} aria-label={u.sidebar.drive}>
-              {drives.map((d) => (
-                <option key={d} value={d.toUpperCase()}>
-                  {d}
-                </option>
-              ))}
-            </select>
-          )}
-          {crumbs(cur).map((c, i, arr) => (
-            <span key={c.path}>
-              <button className="crumb" onClick={() => void go(c.path)} title={c.path}>
-                {c.label}
-              </button>
-              {i < arr.length - 1 && <span className="dim">›</span>}
-            </span>
-          ))}
-        </div>
-
-        <div className="side-actions">
-          {/* `터미널 이동`: the terminal in front goes to this folder (a `cd`, and the tab follows);
-              `터미널 새 탭`: a terminal of the folder's own. The accent is on whichever can be
-              pressed now (`canMove` above); the two keep their places either way. */}
-          <button className={canMove ? 'side-primary' : 'side-second'} onClick={() => onMove(cur)} disabled={!canMove} title={moveWhy ?? u.sidebar.moveTip(cur)}>
-            {u.sidebar.moveTerminal}
-          </button>
-          <button className={canMove ? 'side-second' : 'side-primary'} onClick={() => onOpen(cur)} title={u.sidebar.newTabTip(cur)}>
-            {u.sidebar.newTab}
-          </button>
+        <div className="side-where">
           <button className="side-mini" onClick={() => listing?.parent && void go(listing.parent)} disabled={!listing?.parent} title={u.sidebar.parent} aria-label={u.sidebar.parent}>
             <IconChevron dir="up" size={14} />
           </button>
-          <button className={`side-mini ${isFav(cur, favs) ? 'is-on' : ''}`} onClick={() => star(cur)} title={u.sidebar.favorite} aria-label={u.sidebar.favorite}>
+          <PlaceButton cur={cur} drives={drives} favs={favs} onGo={(dir) => void go(dir)} onBrowse={() => void browse()} />
+          <button
+            className={`side-mini ${isFav(cur, favs) ? 'is-on' : ''}`}
+            onClick={() => star(cur)}
+            title={isFav(cur, favs) ? u.sidebar.unfavorite : u.sidebar.favorite}
+            aria-label={u.sidebar.favorite}
+            aria-pressed={isFav(cur, favs)}
+          >
             <IconStar size={14} filled={isFav(cur, favs)} />
           </button>
-          <button className="side-mini" onClick={() => void browse()} title={u.sidebar.browse} aria-label={u.sidebar.browse}>
-            <IconMore size={14} />
-          </button>
         </div>
-        {moveWhy && <p className="side-why">{moveWhy}</p>}
+
+        {/* One button that always works and always says the same thing. Moving the terminal in front
+            is offered only where it means something: in another folder, with a shell to type into. */}
+        <div className="side-actions">
+          <button className={away ? 'side-primary' : 'side-second'} data-debug-click="open-here" ref={openRef} onClick={() => onOpen(cur)} title={u.sidebar.openHereTip(cur)}>
+            <IconPlus size={14} />
+            <span>{u.sidebar.openHere}</span>
+          </button>
+          {away && onMove && (
+            <button className="side-second" data-debug-click="move-here" onClick={() => onMove(cur)} title={u.sidebar.moveTip(cur)}>
+              <span>{u.sidebar.moveTerminal}</span>
+            </button>
+          )}
+          {away && front !== null && (
+            <button className="side-second" data-debug-click="back-to-terminal" title={u.sidebar.backTip(front)} onClick={() => {
+              openRef.current?.focus() // this button goes away with the trip
+              void go(front)
+            }}>
+              <IconTarget size={14} />
+              <span>{u.sidebar.backToTerminal}</span>
+            </button>
+          )}
+        </div>
         {/* only a folder that is something gets the pill; an empty menu would be a question with no answer */}
         {project && onRun && listing && !listing.error && (
           <div className="side-run">
@@ -626,7 +691,7 @@ export function Sidebar({
         {!loading && !listing?.error && rows.length === 0 && <div className="side-empty">{q ? u.common.noResults : u.common.empty}</div>}
 
         {/* One Tab stop for the list (the row the arrows left off on): ↑ ↓ Home End move, ↑ off the
-            first row goes back to the filter. A folder's `열기` is the next stop after its row. */}
+            first row goes back to the filter. A row's own button is the next stop after it. */}
         <div ref={rowsRef}>
           {rows.map((r, i) => {
             const tab = i === stop ? 0 : -1
@@ -638,20 +703,27 @@ export function Sidebar({
                     className="fs-main"
                     tabIndex={tab}
                     onClick={(e) => {
+                      // the second half of a double click lands on whatever row is there by then
+                      if (e.detail > 1) return
+                      clicked.current = ''
                       // from the keyboard (a click with no mouse behind it): the row goes away with
                       // the folder, so the focus goes on to the first row of the new one
                       const keyboard = e.detail === 0
                       void go(d.path).then(() => keyboard && requestAnimationFrame(() => focusRow(0)))
                     }}
-                    onDoubleClick={() => onOpen(d.path)}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      if (menu?.path === d.path) return
+                      openMenu(r, e.currentTarget, { x: e.clientX, y: e.clientY })
+                    }}
                     onFocus={() => setCursor(i)}
                     onKeyDown={(e) => onRowKey(e, i, r)}
                   >
                     <span className="fs-ico">{dirIcon(d)}</span>
                     <span className="fs-name">{d.name}</span>
                   </button>
-                  <button className="fs-open" tabIndex={tab} onClick={() => onOpen(d.path)}>
-                    {u.common.open}
+                  <button className="fs-open" tabIndex={tab} title={u.sidebar.openHereTip(d.path)} onClick={() => onOpen(d.path)}>
+                    {u.sidebar.openRow}
                   </button>
                 </div>
               )
@@ -662,12 +734,16 @@ export function Sidebar({
                 <button
                   className="fs-main"
                   tabIndex={tab}
-                  onDoubleClick={() => void openFile(f.path)}
+                  // the first half may have been on a folder, which put this file under the pointer
+                  onClick={(e) => {
+                    if (e.detail === 1) clicked.current = f.path
+                  }}
+                  onDoubleClick={() => clicked.current === f.path && void openFile(f.path)}
                   onContextMenu={(e) => {
                     e.preventDefault()
                     // the menu key sends this as well as its keydown, which has opened it already
                     if (menu?.path === f.path) return
-                    openMenu(f.path, e.currentTarget, { x: e.clientX, y: e.clientY })
+                    openMenu(r, e.currentTarget, { x: e.clientX, y: e.clientY })
                   }}
                   onFocus={() => setCursor(i)}
                   onKeyDown={(e) => onRowKey(e, i, r)}
@@ -676,6 +752,9 @@ export function Sidebar({
                     <IconFile size={14} />
                   </span>
                   <span className="fs-name">{f.name}</span>
+                </button>
+                <button className="fs-open" tabIndex={tab} title={u.sidebar.mentionTip(f.path)} aria-label={u.review.send} onClick={() => mention(f.path)}>
+                  @
                 </button>
               </div>
             )
@@ -698,6 +777,17 @@ export function Sidebar({
           <button
             role="menuitem"
             onClick={() => {
+              const { path, dir } = menu
+              setMenu(null) // not `closeMenu`: the focus goes to the terminal
+              if (dir) onOpen(path)
+              else mention(path)
+            }}
+          >
+            {menu.dir ? u.sidebar.openHere : u.review.send}
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
               window.desk?.clipboard.writeText(menu.path)
               closeMenu()
             }}
@@ -713,15 +803,17 @@ export function Sidebar({
           >
             {u.sidebar.showInExplorer}
           </button>
-          <button
-            role="menuitem"
-            onClick={() => {
-              void openFile(menu.path)
-              closeMenu()
-            }}
-          >
-            {u.sidebar.openDefault}
-          </button>
+          {!menu.dir && (
+            <button
+              role="menuitem"
+              onClick={() => {
+                void openFile(menu.path)
+                closeMenu()
+              }}
+            >
+              {u.sidebar.openDefault}
+            </button>
+          )}
         </FileMenu>
       )}
     </aside>

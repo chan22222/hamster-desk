@@ -91,6 +91,11 @@ function paintCard(g: CanvasRenderingContext2D, logo: HTMLImageElement | null): 
 let cardTex: THREE.CanvasTexture | null = null
 /** the card's canvas and the logo once it has decoded: what `repaintSigns` paints again */
 let painter: { g: CanvasRenderingContext2D; logo: HTMLImageElement | null } | null = null
+/** told when the logo has decoded: a studio with nothing moving in it draws no frame by itself */
+let onLogo: (() => void) | null = null
+export function watchSignLogo(fn: (() => void) | null): void {
+  onLogo = fn
+}
 
 /** The painted card as a texture — one for every print, made on first use. */
 function cardTexture(renderer: THREE.WebGLRenderer): THREE.CanvasTexture {
@@ -112,6 +117,7 @@ function cardTexture(renderer: THREE.WebGLRenderer): THREE.CanvasTexture {
       p.logo = img
       paintCard(g, img)
       tex.needsUpdate = true
+      onLogo?.()
     }
     img.src = logoUrl
   }

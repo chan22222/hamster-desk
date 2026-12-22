@@ -22,8 +22,7 @@
 // welcome card. It also keeps the terminal from jumping 32px whenever claude starts or exits.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { DEFAULT_PROFILE_ID, EFFORT_LEVELS, type EffortLevel } from '@shared/events'
-import { modelSkin } from '../desk/skins'
+import { DEFAULT_PROFILE_ID, type EffortLevel, type ModelInfo } from '@shared/events'
 import { useUi } from '../i18n'
 import { runInTerminal, useDesk, type SessionState, type Workspace } from '../store'
 import { IconCheck, IconChevron, IconMore, IconPlay } from '../widgets/icons'
@@ -33,7 +32,7 @@ import { useHScroll } from '../widgets/hscroll'
 import { termLog } from '../term/search'
 import { ContextMeter, contextPct } from './ContextMeter'
 import { DelegationControl } from './Delegation'
-import { MODEL_CHOICES, modelAliasOf } from './models'
+import { effortsOf, modelInfoOf, modelLabel, splitModels, useModelCatalog } from './models'
 import { TranscriptList } from './TranscriptList'
 import './session.css'
 
@@ -81,13 +80,73 @@ function Bar({ className, title, children }: { className: string; title?: string
 }
 
 /** A menu's rows of exclusive choices (`role="menu"`, one Tab stop, ↑ ↓ between them — src/widgets/Popover.tsx). */
-function ChoiceRow({ on, label, hint, debugClick, onPick }: { on: boolean; label: string; hint?: string; debugClick: string; onPick: () => void }) {
+function ChoiceRow({ on, label, tag, hint, debugClick, onPick }: { on: boolean; label: string; tag?: { text: string; tip: string }; hint?: string; debugClick: string; onPick: () => void }) {
   return (
     <button className={`pop-check ${on ? 'is-on' : ''}`} role="menuitemradio" aria-checked={on} data-debug-click={debugClick} onClick={onPick}>
       <span className="pop-tick">{on && <IconCheck size={14} />}</span>
-      <span className="pop-label">{label}</span>
+      <span className="pop-label">
+        {label}
+        {tag && (
+          <span className="sb-model-tag" title={tag.tip}>
+            {tag.text}
+          </span>
+        )}
+      </span>
       {hint && <span className="dim">{hint}</span>}
     </button>
+  )
+}
+
+/**
+ * The model menu: the rows of the CLI's own `/model` picker for this account, names, order and all
+ * (src/session/models.ts). Its `default` is a mark on the model it stands for rather than a row —
+ * two rows would be ticked for one model. The older generations stay folded, as in the CLI, unless
+ * the session runs one of them.
+ */
+function ModelMenu({ profileId, model, note, onPick }: { profileId: string; model: string | null; note: string; onPick: (m: ModelInfo) => void }) {
+  const u = useUi()
+  const catalog = useModelCatalog(profileId)
+  const { current, older } = splitModels(catalog)
+  const running = modelInfoOf(catalog, model)
+  const [unfolded, setUnfolded] = useState(running?.older === true)
+  const row = (m: ModelInfo): ReactNode => (
+    <ChoiceRow
+      key={m.value}
+      on={m === running}
+      label={m.label}
+      tag={!m.older && m.id === catalog?.defaultId ? { text: u.session.modelDefault, tip: u.session.modelDefaultTip } : undefined}
+      // an older generation is described in the same words as the current one: its name says enough
+      hint={m.older ? undefined : (u.session.modelHints[m.description] ?? m.description)}
+      debugClick={`bar-model-${m.value}`}
+      onPick={() => onPick(m)}
+    />
+  )
+  return (
+    <div className="pop-body">
+      <div className="pop-head">{u.session.modelHead}</div>
+      {catalog ? (
+        <div className="sb-model-list" role="menu" aria-label={u.session.model}>
+          {current.map(row)}
+          {older.length > 0 && (
+            <button className="pop-check" role="menuitem" aria-expanded={unfolded} data-debug-click="bar-model-older" onClick={() => setUnfolded((v) => !v)}>
+              <span className="pop-tick">
+                <IconChevron dir={unfolded ? 'down' : 'right'} size={12} className="dim" />
+              </span>
+              <span className="pop-label">{u.session.modelOlder(older.length)}</span>
+            </button>
+          )}
+          {unfolded && older.map(row)}
+        </div>
+      ) : (
+        <div className="pop-usage">
+          <span>{u.session.modelNone}</span>
+          <button data-debug-click="bar-model-refresh" onClick={() => void window.desk?.usage.refresh()}>
+            {u.common.recheck}
+          </button>
+        </div>
+      )}
+      <p className="pop-note">{note}</p>
+    </div>
   )
 }
 
@@ -189,6 +248,8 @@ export function SessionBar({ ws, session }: { ws: Workspace | null; session: Ses
   const waiting = useDesk((s) => ptyId !== null && !!s.ptyWaiting[ptyId])
   const setSessionEffort = useDesk((s) => s.setSessionEffort)
   const setSessionModel = useDesk((s) => s.setSessionModel)
+  const profileId = ws?.profileId ?? DEFAULT_PROFILE_ID
+  const catalog = useModelCatalog(profileId)
 
   // no terminal in front (the start card, a session of another terminal): nothing to act on
   if (!ws) return null
@@ -212,9 +273,10 @@ export function SessionBar({ ws, session }: { ws: Workspace | null; session: Ses
   }
 
   const pct = contextPct(session)
-  const model = modelSkin(session.model).label || u.session.model
-  const alias = modelAliasOf(session.model)
+  const model = modelLabel(catalog, session.model) || u.session.model
   const effort = session.effort
+  /** what this model takes; some take none, and then there is nothing to choose */
+  const efforts = effortsOf(catalog, session.model)
   const { waiting: waitingNote, nextTurn, noStatus, effortTip, savedDefault } = u.session
   const modelTip = `${u.session.modelTip(session.model ?? u.common.unknown)}\n${savedDefault}`
   const effortTitle = busy ? `${effortTip}\n${nextTurn}` : effortTip
@@ -223,10 +285,10 @@ export function SessionBar({ ws, session }: { ws: Workspace | null; session: Ses
 
   return (
     <Bar className={`session-bar ${waiting ? 'is-waiting' : ''}`} title={waiting ? waitingNote : pct === null ? noStatus : undefined}>
-      {/* `/model <alias>` does more than change this session: Claude Code writes the choice back as
+      {/* `/model <value>` does more than change this session: Claude Code writes the choice back as
           the user's saved default model, exactly as `/effort` does. Until 0.1.13 that kept the model
           off the bar; now the tooltip and the menu's last line say it, and the effort segment set the
-          precedent. Only the four family aliases are offered — src/session/models.ts says why. */}
+          precedent. What is on offer is the CLI's own list (`ModelMenu`). */}
       <Popover
         className="pill sb-btn sb-model"
         label={
@@ -237,92 +299,87 @@ export function SessionBar({ ws, session }: { ws: Workspace | null; session: Ses
         }
         title={busy ? `${modelTip}\n${nextTurn}` : modelTip}
         ariaLabel={u.session.changeModel}
-        width={236}
+        // the CLI's own sentence, shown when there is no translation of it, fits beside a name and the default mark
+        width={392}
         disabled={off}
         debugClick="bar-model"
       >
         {(close) => (
-          <div className="pop-body">
-            <div className="pop-head">{u.session.modelHead}</div>
-            <div className="sb-model-list" role="menu" aria-label={u.session.model}>
-              {MODEL_CHOICES.map((c) => (
-                <ChoiceRow
-                  key={c.alias}
-                  on={c.alias === alias}
-                  label={modelSkin(c.id).label}
-                  hint={u.session.modelHints[c.alias]}
-                  debugClick={`bar-model-${c.alias}`}
-                  onPick={() => {
-                    close()
-                    run(`/model ${c.alias}`)
-                    setSessionModel(session.info.sessionId, c.id)
-                  }}
-                />
-              ))}
-            </div>
-            <p className="pop-note">{busy ? `${savedDefault} ${nextTurn}` : savedDefault}</p>
-          </div>
+          <ModelMenu
+            profileId={profileId}
+            model={session.model}
+            note={busy ? `${savedDefault} ${nextTurn}` : savedDefault}
+            onPick={(m) => {
+              close()
+              run(`/model ${m.value}`)
+              setSessionModel(session.info.sessionId, m.id)
+            }}
+          />
         )}
       </Popover>
 
-      <span className="sb-sep" />
+      {efforts.length > 0 && (
+        <>
+          <span className="sb-sep" />
 
-      <span className="seg sb-effort" role="radiogroup" aria-label={u.session.effortLabel} title={effortTitle}>
-        {EFFORT_LEVELS.map((lv: EffortLevel) => (
-          <button
-            key={lv}
-            className={`seg-btn ${effort === lv ? 'is-on' : ''}`}
-            role="radio"
-            aria-checked={effort === lv}
-            data-debug-click={`bar-effort-${lv}`}
+          <span className="seg sb-effort" role="radiogroup" aria-label={u.session.effortLabel} title={effortTitle}>
+            {efforts.map((lv) => (
+              <button
+                key={lv}
+                className={`seg-btn ${effort === lv ? 'is-on' : ''}`}
+                role="radio"
+                aria-checked={effort === lv}
+                data-debug-click={`bar-effort-${lv}`}
+                disabled={off}
+                onClick={() => setEffort(lv)}
+              >
+                {lv}
+              </button>
+            ))}
+          </span>
+          {/* the same levels, folded into a dropdown once the column is too narrow for the segments */}
+          <Popover
+            className="pill sb-btn sb-model sb-effort-dd"
+            label={
+              <>
+                <span className="sb-model-name">{effort ?? u.session.effortLabel}</span>
+                <IconChevron dir="down" size={12} className="sb-caret" />
+              </>
+            }
+            title={effortTitle}
+            ariaLabel={u.session.effortLabel}
+            width={200}
             disabled={off}
-            onClick={() => setEffort(lv)}
+            debugClick="bar-effort"
           >
-            {lv}
-          </button>
-        ))}
-      </span>
-      {/* the same five, folded into a dropdown once the column is too narrow for the segments */}
-      <Popover
-        className="pill sb-btn sb-model sb-effort-dd"
-        label={
-          <>
-            <span className="sb-model-name">{effort ?? u.session.effortLabel}</span>
-            <IconChevron dir="down" size={12} className="sb-caret" />
-          </>
-        }
-        title={effortTitle}
-        ariaLabel={u.session.effortLabel}
-        width={200}
-        disabled={off}
-        debugClick="bar-effort"
-      >
-        {(close) => (
-          <div className="pop-body">
-            <div className="pop-head">{u.session.effortHead}</div>
-            <div className="sb-model-list" role="menu" aria-label={u.session.effortLabel}>
-              {EFFORT_LEVELS.map((lv: EffortLevel) => (
-                <ChoiceRow
-                  key={lv}
-                  on={effort === lv}
-                  label={lv}
-                  debugClick={`bar-effort-dd-${lv}`}
-                  onPick={() => {
-                    close()
-                    setEffort(lv)
-                  }}
-                />
-              ))}
-            </div>
-            <p className="pop-note">{busy ? `${savedDefault} ${nextTurn}` : savedDefault}</p>
-          </div>
-        )}
-      </Popover>
+            {(close) => (
+              <div className="pop-body">
+                <div className="pop-head">{u.session.effortHead}</div>
+                <div className="sb-model-list" role="menu" aria-label={u.session.effortLabel}>
+                  {efforts.map((lv) => (
+                    <ChoiceRow
+                      key={lv}
+                      on={effort === lv}
+                      label={lv}
+                      debugClick={`bar-effort-dd-${lv}`}
+                      onPick={() => {
+                        close()
+                        setEffort(lv)
+                      }}
+                    />
+                  ))}
+                </div>
+                <p className="pop-note">{busy ? `${savedDefault} ${nextTurn}` : savedDefault}</p>
+              </div>
+            )}
+          </Popover>
+        </>
+      )}
 
       <span className="sb-sep" />
 
       {/* not a slash command: it edits the account's CLAUDE.md, so it stays live while a prompt waits */}
-      <DelegationControl profileId={ws.profileId ?? DEFAULT_PROFILE_ID} />
+      <DelegationControl profileId={profileId} />
 
       {waiting && <span className="sb-note">{waitingNote}</span>}
 

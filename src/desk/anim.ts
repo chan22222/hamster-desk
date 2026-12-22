@@ -9,10 +9,13 @@ import type { HamsterState } from '../store'
  */
 export type IsoAnim = 'idle' | 'blink' | 'type' | 'read' | 'think' | 'talk' | 'wave' | 'walk' | 'phone' | 'sleep' | 'run' | 'scold' | 'flinch' | 'struggle' | 'hammer'
 
+/** an idle hamster nods off after this long */
+export const SLEEP_AFTER_MS = 90_000
+
 export function animFor(state: HamsterState, sinceMs: number): IsoAnim {
   switch (state) {
     case 'idle':
-      return sinceMs > 90_000 ? 'sleep' : 'idle'
+      return sinceMs > SLEEP_AFTER_MS ? 'sleep' : 'idle'
     case 'thinking':
       return 'think'
     case 'reading':
@@ -61,7 +64,7 @@ export function screenColor(state: HamsterState, t: number): { bg: string; fg: s
  * than hex, so the plate follows the theme like the rest of the DOM overlay.
  */
 export function statusDot(state: HamsterState): string {
-  return state === 'idle' ? 'var(--line-strong)' : state === 'waiting' ? 'var(--danger)' : 'var(--accent)'
+  return state === 'idle' ? 'var(--line-strong)' : state === 'waiting' ? 'var(--danger)' : 'var(--signal)'
 }
 
 export const AGENT_TINT: Record<string, string> = {

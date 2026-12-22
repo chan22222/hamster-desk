@@ -13,17 +13,20 @@ import type { BubbleRequest, BubbleResult, BubbleState, BubbleStats } from '../s
  * English tool chatter), so the bubble gets cut off. Instead we ask Haiku for one short line, run
  * as a headless `claude -p`:
  *
- *   echo "<user>" | MAX_THINKING_TOKENS=0 claude -p --model haiku --no-session-persistence \
+ *   echo "<user>" | MAX_THINKING_TOKENS=0 claude -p --model haiku --effort low --no-session-persistence \
  *     --disable-slash-commands --tools "" --strict-mcp-config --setting-sources "" \
  *     --output-format json --system-prompt "<system>"
  *
  * Every flag earns its place:
- *  - MAX_THINKING_TOKENS=0 — without it Haiku thinks ~5,000 tokens and the call takes 44s instead
+ *  - MAX_THINKING_TOKENS=0 — without it a Haiku that can go without thinking (4.5) thinks ~5,000 tokens and takes 44s instead
  *    of 2.8s. Never drop this one.
+ *  - --effort low — for a Haiku that cannot stop thinking altogether (5.5, what the alias gives
+ *    since; the CLI lists it with `supportsThinkingOff: false`). The same sentence, once each: 589
+ *    output tokens in 4.7s without it, 201 in 3.2s with it.
  *  - --no-session-persistence — no ~/.claude/sessions/<pid>.json and no transcript, so the desk
  *    watcher does not see these calls as another hamster.
  *  - --tools "" / --strict-mcp-config / --setting-sources "" / --disable-slash-commands — nothing of
- *    the user's config is loaded, so the call stays at ~550 input tokens (~$0.0007, 2.8s measured).
+ *    the user's config is loaded, so the call stays under a thousand input tokens (914 in / 56 out, $0.0002, 3.4s on Haiku 5.5).
  *  - --output-format json — one JSON object on stdout with `result`, `is_error`, `usage`, cost.
  *  - the text to summarize on stdin, not as an argument: it comes out of a transcript and can run to
  *    several lines, and an npm `claude.cmd` that has to go through cmd.exe (electron/env.ts) would
@@ -50,7 +53,7 @@ const FAIL_LIMIT = 3
 const DISABLE_MS = 5 * 60_000
 const STATS_PATH = join(homedir(), '.hamster-desk', 'bubble-stats.json')
 
-// ---- usage counter: what the bubbles have actually cost (measured: ~550 in / ~30 out / $0.0007 a call)
+// ---- usage counter: what the bubbles have actually cost (scripts/bubble-smoke.ts makes one real call and prints it)
 
 function emptyStats(): BubbleStats {
   return { calls: 0, inputTokens: 0, outputTokens: 0, costUSD: 0, since: Date.now() }
@@ -170,6 +173,8 @@ function runClaude(system: string, user: string, signal: AbortSignal): Promise<s
     '-p',
     '--model',
     'haiku',
+    '--effort',
+    'low',
     '--no-session-persistence',
     '--disable-slash-commands',
     '--tools',

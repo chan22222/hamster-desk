@@ -3,8 +3,9 @@ import * as THREE from 'three'
 import { feedLife, runInTerminal, setFeedLife, shortName, useDesk, type Hamster, type HamsterState, type SessionState } from '../store'
 import { formatDuration, ui, useUi } from '../i18n'
 import { rich } from '../rich'
-import { animFor, screenColor, statusDot, tintFor, type IsoAnim } from './anim'
+import { SLEEP_AFTER_MS, animFor, screenColor, statusDot, tintFor, type IsoAnim } from './anim'
 import { modelSkin } from './skins'
+import { modelAndEffort, useModelCatalog } from '../session/models'
 import { makePatrol, patrolGoal, setPatrolMode, stepPatrol, type Patrol, type PatrolMode } from './patrol'
 import { IconClose, IconHome, IconMap, IconMinus, IconPlus, IconTarget } from '../widgets/icons'
 import { Popover } from '../widgets/Popover'
@@ -25,10 +26,12 @@ import {
   type Point,
   type Walker,
 } from './office-world'
+import { baseName } from '../sidebar/recent'
 import {
   applyTo,
   autoFrameCamera,
   basisOf,
+  compactFrameCamera,
   createCamera,
   distanceFor,
   feedLines,
@@ -50,8 +53,8 @@ import { foldDepthMaterial, setVoxBump, skyDome, swayDepthMaterial, VOX_FOLD, vo
 import { buildHamster, coatOf, FEED_ANCHOR, MAIN_SCALE, type HamsterRig } from './vox/hamster'
 import { buildStudioWorld, COLS, ROWS, WATER_Y, WORLD_D, WORLD_W, type StudioWorld } from './vox/world'
 import { BOSS_DESK_W, DESK_W } from './vox/props'
-import { dropSign, hangSign, repaintSigns, setSignHot, tickSignHover, type HungSign } from './signs'
-import { INPUT_HOLD_MS, QUALITY, frameDue, frameRate, pixelRatio, qualityFor, type Quality } from './pace'
+import { dropSign, hangSign, repaintSigns, setSignHot, tickSignHover, watchSignLogo, type HungSign } from './signs'
+import { INPUT_HOLD_MS, QUALITY, frameDue, frameRate, pixelRatio, qualityFor, sleepFor, type Motion, type Quality } from './pace'
 import { declutter, type FeedBox, type Shift } from './declutter'
 import { LIFT, SCRUFF, carry, fly, grab, hang, landingSpot, release, returnPath, worldToTile, type Flight, type Ground, type Held } from './grab'
 import { disposeSplash, makeSplash, tickSplash, type Splash } from './splash'
@@ -85,8 +88,16 @@ const TAP_MS = 250
 const TAIL_MIN = 10
 /** how far one arrow key pans the view, px (Shift: three times as far) */
 const PAN_STEP = 64
+/** how long a hamster that waits for the user goes on waving in the compact box; after that it only holds the paw up */
+const WAVE_MS = 60_000
 /** how often the studio looks for scenes whose session is gone */
 const SWEEP_MS = 2000
+
+/** the newest row of the bubble log that is this hamster's */
+function lastLine(session: SessionState, hid: string): SessionState['log'][number] | null {
+  for (let k = session.log.length - 1; k >= 0; k--) if (session.log[k].hid === hid) return session.log[k]
+  return null
+}
 
 const near = (a: Point, b: Point): boolean => Math.hypot(a.i - b.i, a.j - b.j) < 0.01
 
@@ -137,7 +148,13 @@ interface AutoFrame {
   at: number
 }
 
-interface Scene {
+/** A camera and its automatic framing. The big studio and the compact box each have their own (`Scene.compact`). */
+interface View {
+  camera: Camera
+  auto: AutoFrame
+}
+
+interface Scene extends View {
   seats: Map<string, number>
   /**
    * Everybody on the floor, by hamster id — including, for a few seconds, one the session has
@@ -147,9 +164,9 @@ interface Scene {
   walkers: Map<string, Walker>
   /** the boss's rounds: whether it is out of its chair, and where in a round it is (patrol.ts) */
   patrol: Patrol
-  camera: Camera
   rigs: Map<string, RigState>
-  auto: AutoFrame
+  /** the compact box's view, always automatic: the big studio's camera is not moved by a spell in the sidebar */
+  compact: View
   /** the hamster in the user's hand, if any (grab.ts) */
   hold: Held | null
   /** hamsters in the air, or in the water, after being let go (grab.ts) */
@@ -173,6 +190,7 @@ const makeScene = (): Scene => ({
   unseen: new Set(),
   // a scene that has never been opened starts with whatever the saved preference says
   auto: { on: useDesk.getState().prefs.autoCam, key: '', target: null, at: 0 },
+  compact: { camera: createCamera(), auto: { on: true, key: '', target: null, at: 0 } },
   width: 0,
   height: 0,
 })
@@ -208,6 +226,9 @@ interface Studio {
   seaGrids: Map<number, THREE.BufferGeometry>
   /** the tier the picture is drawn at (pace.ts) */
   quality: Quality
+  /** when the shadow map was last drawn (the render loop's clock), and everybody's pose in it — `castShadows` */
+  shadowAt: number
+  shadowOf: string
   /** a software rasteriser: shadows off and a fixed low pixel ratio, whatever the tier */
   software: boolean
 }
@@ -240,9 +261,22 @@ function setQuality(st: Studio, q: Quality): void {
     st.sun.shadow.mapSize.set(spec.shadow, spec.shadow)
     st.sun.shadow.map?.dispose()
     st.sun.shadow.map = null
+    st.shadowAt = -Infinity
   }
   setVoxBump(spec.bump)
   st.water.geometry = seaGrid(st, spec.sea)
+}
+
+/**
+ * Say whether this frame draws the sun's shadow map again or keeps the last one (pace.ts
+ * `shadowEvery`). `of` is who is here in which pose; `lively`, something moved that the eye follows
+ * — its shadow has to keep up with it.
+ */
+function castShadows(st: Studio, t: number, of: string, lively: boolean): void {
+  if (!lively && of === st.shadowOf && t - st.shadowAt < QUALITY[st.quality].shadowEvery) return
+  st.renderer.shadowMap.needsUpdate = true
+  st.shadowAt = t
+  st.shadowOf = of
 }
 
 const basicCache = new Map<string, THREE.MeshBasicMaterial>()
@@ -309,6 +343,7 @@ function createStudio(): Studio | null {
   renderer.setPixelRatio(pixelRatio('full', window.devicePixelRatio))
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
+  renderer.shadowMap.autoUpdate = false // `castShadows` says when
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.35
   // software rasterisers (SwiftShader / llvmpipe) cannot afford shadows at full resolution
@@ -419,6 +454,8 @@ function createStudio(): Studio | null {
     water,
     seaGrids,
     quality: 'full',
+    shadowAt: -Infinity,
+    shadowOf: '',
     software,
   }
 }
@@ -699,7 +736,13 @@ function poseRig(st: RigState, anim: IsoAnim, seated: boolean, t: number): void 
 /** the size the picture keeps while the pane slides (styles.css `.is-story .desk-canvas-host`); `w` null = the pane's own width */
 export interface KeepSize { w: number | null; h: number }
 
-interface DeskStudioProps { session: SessionState | null; height: number; fx?: FoldFx; story?: boolean; shut?: boolean; keep?: KeepSize }
+/**
+ * `compact`: the picture alone, for the small box in the sidebar — no header, plates, bubbles, card
+ * or controls, and none of the work a frame does for them. The camera is always the automatic one
+ * (its own, so the big studio's view is where the user left it), the pointer only selects, the
+ * wheel is the sidebar's, and the loop stops while nothing moves (pace.ts).
+ */
+interface DeskStudioProps { session: SessionState | null; height: number; fx?: FoldFx; story?: boolean; shut?: boolean; keep?: KeepSize; compact?: boolean }
 
 // The pointer's ray, shared by every hit test (one at a time, all on the main thread).
 const raycaster = new THREE.Raycaster()
@@ -731,7 +774,7 @@ function putClass(el: HTMLElement, name: string): void {
   if (el.className !== name) el.className = name
 }
 
-function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = false, keep }: DeskStudioProps) {
+function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = false, keep, compact = false }: DeskStudioProps) {
   const u = useUi()
   /** the hidden line that tells a screen reader (and `aria-describedby`) what the studio's keys do */
   const keysId = useId()
@@ -782,6 +825,10 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
   const hotRef = useRef<HungSign | null>(null)
   /** the last time the user worked the studio (pace.ts `INPUT_HOLD_MS`) */
   const inputAt = useRef(0)
+  /** ask for a frame now, whatever the loop is waiting for (set by the loop below) */
+  const wake = useRef<() => void>(() => undefined)
+  /** the compact box is scrolled out of the sidebar's view: nothing is drawn until it is back */
+  const away = useRef(false)
   const viewportPolygon = useRef<SVGPolygonElement>(null)
   /** the caption under a wall print while the pointer is over it */
   const signTip = useRef<HTMLDivElement>(null)
@@ -795,7 +842,6 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
   const fxOn = useRef(false)
   /** the story mix drawn last frame (0 while nothing plays) */
   const storyMixNow = useRef(0)
-  const [zoom, setZoom] = useState(250)
   const [selected, setSelected] = useState('main')
   const [showMap, setShowMap] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -819,12 +865,14 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
   }
   // (every manual gesture is the user at the studio: the frames after it are drawn at the full rate, pace.ts)
   const manual = (): void => {
-    inputAt.current = performance.now()
+    if (compact) return // its camera is always the automatic one
+    input()
     if (sceneFor().auto.on) setAuto(false)
   }
   /** DOM nodes the render loop has already hidden once, so a re-render does not blank them again */
   const primed = useRef(new WeakSet<HTMLElement>())
   const dismissFeedItem = useDesk((s) => s.dismissFeedItem)
+  const catalog = useModelCatalog(session?.info.profileId)
   const requestLogReveal = useDesk((s) => s.requestLogReveal)
   // The welcome card can start claude for the user, but only in a terminal this window owns:
   // an external session's tab has no pty of ours to type into.
@@ -855,13 +903,17 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
   const overflow = list.filter((h) => !scene.seats.has(h.id)).length
   const active = list.filter((h) => !['idle', 'waiting', 'leaving'].includes(h.state)).length
   const waiting = list.filter((h) => h.state === 'waiting').length
+  const boss = list.find((h) => h.id === 'main')
+  const seated = Math.min(list.filter((h) => h.id !== 'main').length, OFFICE.staff)
 
+  /** the zoom in the controls bar, written by hand: as state it rendered this whole component again for every percent the automatic camera eased through */
   const zoomShown = useRef(250)
+  const zoomLabel = useRef<HTMLSpanElement>(null)
   const updateZoom = (): void => {
     const z = Math.round(sceneFor().camera.scale * 100)
     if (z === zoomShown.current) return
     zoomShown.current = z
-    setZoom(z)
+    if (zoomLabel.current) putText(zoomLabel.current, `${z}%`)
   }
   /** Look at one hamster (the follow menu, a double-click): its seat, or its place in the queue. A manual view. */
   const focus = (id = 'main'): void => {
@@ -875,20 +927,31 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
     setSelected(id)
     updateZoom()
   }
-  /** A tap on a hamster: select it and pin its card — a second tap on the same one lets go. */
+  /**
+   * A tap on a hamster: select it and pin its card — a second tap on the same one lets go. The
+   * compact box has no card, so there a tap goes where the card's button does: to the last thing
+   * the hamster said, in the bubble log.
+   */
   const tap = (id: string): void => {
     setSelected(id)
-    setPinned((p) => (p === id ? null : id))
+    if (!compact) {
+      setPinned((p) => (p === id ? null : id))
+      return
+    }
+    const sess = sessionRef.current
+    const line = sess && lastLine(sess, id)
+    if (sess && line) requestLogReveal(sess.info.sessionId, line.id)
   }
   /** the user did something to the studio: draw at the full rate for a moment (pace.ts) */
   const input = (): void => {
     inputAt.current = performance.now()
+    wake.current()
   }
   /** ⌂: back to automatic framing. With only the main hamster present that is the 250% desk view. */
   const home = (): void => {
     const s = sceneFor()
     s.auto.target = null
-    inputAt.current = performance.now()
+    input()
     setAuto(true)
     setSelected('main')
   }
@@ -1021,7 +1084,7 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
     if (!hamsterFocus || hamsterFocus.at <= handledFocus.current) return
     handledFocus.current = hamsterFocus.at
     if (hamsterFocus.sessionId !== session?.info.sessionId) return
-    focus(hamsterFocus.hid)
+    if (!compact) focus(hamsterFocus.hid)
     setSelected(hamsterFocus.hid)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hamsterFocus])
@@ -1140,10 +1203,43 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
       const st = getStudio()
       if (!st) return
       st.renderer.setSize(size.current.w, size.current.h, false)
+      // a canvas given a size is an empty canvas, and an office at rest has no frame coming to fill it
+      dirty.current = true
+      wake.current()
       st.camera.aspect = size.current.w / size.current.h
       st.camera.updateProjectionMatrix()
     })
     ro.observe(canvasHost.current!)
+    if (compact) {
+      // One gesture: a click on a hamster selects it. No wheel listener at all — the sidebar the box
+      // sits in scrolls — and nothing to take hold of. The hand says where a click would land.
+      const at = (e: MouseEvent): string | null => hamsterUnder(e.clientX, e.clientY, el.getBoundingClientRect())
+      const click = (e: MouseEvent): void => {
+        const id = at(e)
+        if (id) tap(id)
+      }
+      const hover = (e: MouseEvent): void => put(el, 'cursor', at(e) ? 'pointer' : '')
+      const out = (): void => put(el, 'cursor', '')
+      el.addEventListener('click', click)
+      el.addEventListener('pointermove', hover)
+      el.addEventListener('pointerleave', out)
+      const io = new IntersectionObserver((entries) => {
+        away.current = !entries[entries.length - 1].isIntersecting
+        if (away.current) return
+        dirty.current = true
+        wake.current()
+      })
+      io.observe(el)
+      return () => {
+        ro.disconnect()
+        io.disconnect()
+        away.current = false
+        el.removeEventListener('click', click)
+        el.removeEventListener('pointermove', hover)
+        el.removeEventListener('pointerleave', out)
+        out()
+      }
+    }
     // The three buttons do three things and nothing else. The left button only ever takes hold of
     // something — a hamster (grab.ts), or a print on the wall on a click — and never moves the
     // camera; the middle button pans (the look-around the left button used to do) and the right
@@ -1387,40 +1483,51 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
         grabbing.scene.hold = null
       }
     }
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compact])
 
   /** set by every render of the component: the next frame is drawn whatever the pace says (the store changed, or a button did something) */
   const dirty = useRef(true)
   dirty.current = true
+  /** with nothing moving, how long until a pose changes by itself (ms after the last frame; Infinity: it will not) */
+  const stillFor = useRef(Infinity)
   /** the minimap's viewport outline as last written */
   const polygonDrawn = useRef('')
 
   /**
-   * One frame. Returns whether anything on screen moved the way the eye follows — somebody
-   * walking, a hamster in the hand or the air, a story, a print easing, the camera still on its way
-   * — which is what earns the next frames the full rate (pace.ts).
+   * One frame. Returns what moved in it (pace.ts `Motion`) — somebody walking, a hamster in the
+   * hand or the air, a story, a print easing or the camera still on its way is `lively`, which is
+   * what earns the next frames the full rate.
    */
-  const renderRef = useRef<(t: number, dt: number) => boolean>(() => false)
+  const renderRef = useRef<(t: number, dt: number) => Motion>(() => 'still')
   renderRef.current = (t, dt) => {
     const st = getStudio()
-    if (!st) return false
+    if (!st) return 'still'
     const { w: W, h: H } = size.current
     const s = sessionRef.current
     const key = s?.info.sessionId ?? 'empty'
     const world = sceneFor()
-    const c = world.camera
+    const { camera: c, auto } = compact ? world.compact : world
     // the studio opens on the main hamster, the same place the ⌂ button goes back to
-    if (!c.initialized) focusCamera(c, tileToWorld(OFFICE.slots[0].seat.i, OFFICE.slots[0].seat.j), W, H)
+    const opening = !c.initialized
+    if (opening) focusCamera(c, tileToWorld(OFFICE.slots[0].seat.i, OFFICE.slots[0].seat.j), W, H)
     world.width = W
     world.height = H
     st.uTime.value += dt
     let lively = false
+    /** somebody is at work: paws, screens, a tail — motion, but not the kind the eye follows */
+    let busy = false
+    /** ms until a pose will change with nothing else happening (an idle hamster nodding off) */
+    let until = Infinity
+    /** who is here in which pose, for the shadow map (`castShadows`) */
+    let poses = key
 
     // ---- what the pointer is over --------------------------------------------------------------
     // Hit tested here, once a frame and before this frame writes anything to the DOM (the plates'
     // boxes are read): a print is a link — the cursor says so and the print answers like a button
     // (signs.ts) — and a hamster is something the hand can take, with a card that says who it is.
-    {
+    // (The compact box answers its pointer from the events themselves: it may not be drawing at all.)
+    if (!compact) {
       const at = pointer.current
       const el = wrapRef.current
       let sign: HungSign | null = null
@@ -1685,6 +1792,11 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
         if (walker.free && !walker.path.length) walker.free = false // home: back on the corridor's network
         if (walker.moving) lively = true
       }
+      // at work, or waving for the user — in the compact box not for ever: that one may wait all night
+      const since = Date.now() - h.since
+      if (WORKING.has(h.state) || (h.state === 'waiting' && since < WAVE_MS)) busy = true
+      if (h.state === 'waiting' && since < WAVE_MS) until = Math.min(until, WAVE_MS - since)
+      else if (h.state === 'idle' && since <= SLEEP_AFTER_MS) until = Math.min(until, SLEEP_AFTER_MS - since)
 
       const skin = modelSkin(h.model)
       const variant = world.variants.get(h.id) ?? 0
@@ -1708,7 +1820,8 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
         h.id === 'main' ? (patrol.phase === 'scolding' ? 'scold' : null) : patrol.phase === 'scolding' && patrol.target === h.id ? 'flinch' : null
       // standing in the queue there is no desk to work at: it waits, and waves if it needs the user
       const standing: IsoAnim = h.state === 'waiting' ? 'wave' : 'idle'
-      const anim: IsoAnim = inHand ? 'struggle' : walker.moving ? 'walk' : part ?? (['arriving', 'leaving'].includes(h.state) ? 'idle' : slot ? animFor(h.state, Date.now() - h.since) : standing)
+      const anim: IsoAnim = inHand ? 'struggle' : walker.moving ? 'walk' : part ?? (['arriving', 'leaving'].includes(h.state) ? 'idle' : slot ? animFor(h.state, since) : standing)
+      poses += `|${h.id}:${anim}`
       const lifted = held ?? flight
       const pos = lifted ? { x: lifted.x, z: lifted.z } : tileToWorld(walker.i, walker.j)
       // Sitting lays the folded legs (8.4 thick, pinned at rig y 4) across the chair seat and
@@ -1895,29 +2008,31 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
 
     // ---- keep the bubbles apart (declutter.ts) ------------------------------------------------
     // Nearest the viewer first; a feed that had to move gets a tail back to its hamster's head.
-    const moved = declutter(boxes, W, shifts.current, HEADER_PAD)
-    shifts.current = moved
-    const tailed = new Set<string>()
-    for (const b of boxes) {
-      const el = feeds.current.get(b.id)
-      if (!el) continue
-      const m = moved.get(b.id) ?? { dx: 0, dy: 0 }
-      const x = Math.round(b.x + m.dx)
-      const y = Math.round(b.y + m.dy)
-      put(el, 'transform', `translate(${x}px, ${y}px) translate(-50%, -100%)`)
-      const tail = tails.current.get(b.id)
-      const len = Math.hypot(m.dx, m.dy)
-      if (tail && len > TAIL_MIN) {
-        // from the bottom of the feed where it now is, back to the head it belongs to
-        tailed.add(b.id)
-        put(tail, 'height', `${Math.round(len)}px`)
-        put(tail, 'transform', `translate(${x}px, ${y}px) rotate(${Math.atan2(m.dx, -m.dy).toFixed(3)}rad)`)
+    if (tails.current.size || shifts.current.size) {
+      const moved = declutter(boxes, W, shifts.current, HEADER_PAD)
+      shifts.current = moved
+      const tailed = new Set<string>()
+      for (const b of boxes) {
+        const el = feeds.current.get(b.id)
+        if (!el) continue
+        const m = moved.get(b.id) ?? { dx: 0, dy: 0 }
+        const x = Math.round(b.x + m.dx)
+        const y = Math.round(b.y + m.dy)
+        put(el, 'transform', `translate(${x}px, ${y}px) translate(-50%, -100%)`)
+        const tail = tails.current.get(b.id)
+        const len = Math.hypot(m.dx, m.dy)
+        if (tail && len > TAIL_MIN) {
+          // from the bottom of the feed where it now is, back to the head it belongs to
+          tailed.add(b.id)
+          put(tail, 'height', `${Math.round(len)}px`)
+          put(tail, 'transform', `translate(${x}px, ${y}px) rotate(${Math.atan2(m.dx, -m.dy).toFixed(3)}rad)`)
+        }
       }
+      for (const [id, tail] of tails.current) put(tail, 'display', tailed.has(id) ? '' : 'none')
     }
-    for (const [id, tail] of tails.current) put(tail, 'display', tailed.has(id) ? '' : 'none')
 
     // ---- the card: who the hamster under the pointer (or the pinned one) is -------------------
-    {
+    if (!compact) {
       const el = card.current
       const id = pinnedRef.current ?? hoverRef.current
       const h = id ? s?.hamsters[id] : undefined
@@ -1947,7 +2062,7 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
     // ---- automatic framing: only the hamsters that are actually here ------------------------
     // Not while a hamster is in the hand: the hand is a point under the pointer, so a camera easing
     // away under it would carry off the hamster the pointer is holding still.
-    if (world.auto.on && !world.hold) {
+    if (auto.on && !world.hold) {
       const pts: { x: number; z: number }[] = []
       const ids: string[] = []
       let moving = false
@@ -1991,9 +2106,9 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
       // every frame. `out` recomputes once when the boss stops beside a colleague and once when it
       // sits back down.
       const sig = `${ids.sort().join(',')}|${Math.round(W / 8)}x${Math.round(H / 8)}${moving ? '|walk' : ''}${out ? '|out' : ''}`
-      if (!world.auto.target || sig !== world.auto.key || (moving && t - world.auto.at >= REFRAME_MS)) {
-        world.auto.key = sig
-        world.auto.at = t
+      if (!auto.target || sig !== auto.key || (moving && t - auto.at >= REFRAME_MS)) {
+        auto.key = sig
+        auto.at = t
         const target: Camera = { ...c }
         // an empty office still looks at the boss's desk, so ⌂ has somewhere to go
         if (!pts.length) {
@@ -2008,18 +2123,20 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
         // one desk is the only case that would otherwise hit the 340% cap; hold it at the 300%
         // close-up it has always had so the room around the hamster does not disappear
         const solo = ids.length <= 1 && !moving
-        autoFrameCamera(target, b, W, H, undefined, solo ? SOLO_SCALE : undefined)
-        world.auto.target = { tx: target.tx, tz: target.tz, scale: target.scale }
+        if (compact) compactFrameCamera(target, pts, W, H, SOLO_SCALE)
+        else autoFrameCamera(target, b, W, H, undefined, solo ? SOLO_SCALE : undefined)
+        auto.target = { tx: target.tx, tz: target.tz, scale: target.scale }
       }
-      const goal = world.auto.target
+      const goal = auto.target
       // ease towards the target — never snap, so a colleague arriving pulls the view over smoothly
-      const k = 1 - Math.exp(-dt * FRAME_EASE)
+      // (the compact box comes up already there: it is put together again whenever the sidebar is)
+      const k = compact && opening ? 1 : 1 - Math.exp(-dt * FRAME_EASE)
       c.tx += (goal.tx - c.tx) * k
       c.tz += (goal.tz - c.tz) * k
       c.scale += (goal.scale - c.scale) * k
       // still on its way (by more than a fraction of a pixel's worth): the eye is following it
       if (Math.abs(goal.tx - c.tx) > 0.5 || Math.abs(goal.tz - c.tz) > 0.5 || Math.abs(goal.scale - c.scale) > 0.002) lively = true
-      updateZoom()
+      if (!compact) updateZoom()
     }
 
     // ---- the wall prints under the pointer (signs.ts) ---------------------------------------
@@ -2079,7 +2196,10 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
       put(flash.current, 'opacity', a > 0 ? a.toFixed(3) : '0')
     }
     st.sky.position.copy(st.camera.position)
-    if (!document.hidden) st.renderer.render(st.scene, st.camera)
+    if (!document.hidden) {
+      castShadows(st, t, poses, lively)
+      st.renderer.render(st.scene, st.camera)
+    }
 
     if (viewportPolygon.current) {
       const pts = viewportGroundPolygon(c, W, H)
@@ -2090,38 +2210,89 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
         viewportPolygon.current.setAttribute('points', pts)
       }
     }
-    return lively
+    stillFor.current = until
+    return lively ? 'lively' : busy ? 'desk' : 'still'
   }
 
   // The frame loop, paced (pace.ts): the display's rate only while something moves that the eye
   // follows or the user is at the studio, less when it is calm, less again behind other windows and
   // in the mini window — where the picture also drops to the cheaper tier. A frame is drawn at once,
   // whatever the pace, after anything React changed (`dirty`): a new bubble never waits.
+  //
+  // Between frames it sleeps on a timer and asks for an animation frame only shortly before the next
+  // one is due (pace.ts `sleepFor`), and with nothing due it asks for none: `wake` is what starts it
+  // again — every render of the component, the pointer and the keys, the window coming back.
   useEffect(() => {
     let raf = 0
+    let timer = 0
     let last = performance.now()
-    let lively = true
+    let motion: Motion = 'lively'
     /** since when the window has been without the focus (the render loop's clock), for the quality tier */
     let blurred: number | null = null
+    /** the last time somebody worked, or the window came back to the front (pace.ts `REST_AFTER_MS`) */
+    let stirred = last
+    const rate = (t: number, focused: boolean, mini: boolean): number =>
+      frameRate({ focused, mini, compact, motion, input: t - inputAt.current < INPUT_HOLD_MS, stillFor: t - Math.max(stirred, inputAt.current) })
+    const ask = (): void => {
+      window.clearTimeout(timer)
+      timer = 0
+      raf ||= requestAnimationFrame(tick)
+    }
     const tick = (t: number): void => {
-      raf = requestAnimationFrame(tick)
+      raf = 0
+      if (away.current) return // `dirty` keeps until it is back
       const focused = document.hasFocus()
       const mini = useDesk.getState().mini
-      const fps = frameRate({ focused, mini, lively, input: t - inputAt.current < INPUT_HOLD_MS })
-      if (!dirty.current && !frameDue(t - last, fps)) return
-      dirty.current = false
-      const st = getStudio()
-      if (st) {
-        if (focused) blurred = null
-        else blurred ??= t
-        setQuality(st, qualityFor({ mini, unfocusedFor: blurred === null ? 0 : t - blurred }))
+      if (dirty.current || frameDue(t - last, rate(t, focused, mini))) {
+        dirty.current = false
+        const st = getStudio()
+        if (st) {
+          if (focused) blurred = null
+          else blurred ??= t
+          setQuality(st, qualityFor({ mini, compact, unfocusedFor: blurred === null ? 0 : t - blurred }))
+        }
+        motion = renderRef.current(t, Math.min(0.1, (t - last) / 1000))
+        if (motion !== 'still') stirred = t
+        last = t
       }
-      lively = renderRef.current(t, Math.min(0.1, (t - last) / 1000))
-      last = t
+      let sleep = sleepFor(t - last, rate(t, focused, mini))
+      if (sleep === Infinity && stillFor.current !== Infinity) {
+        sleep = Math.max(0, stillFor.current) + 50 // a little past the moment, so the pose has changed
+        timer = window.setTimeout(redraw, sleep)
+      } else if (sleep === 0) ask()
+      else if (sleep !== Infinity) timer = window.setTimeout(ask, sleep)
     }
-    raf = requestAnimationFrame(tick)
+    /** draw the next frame whatever the pace: what is on screen may not be what should be */
+    const redraw = (): void => {
+      dirty.current = true
+      ask()
+    }
+    /** the user is back at the window: a studio at rest comes to life again */
+    const back = (): void => {
+      stirred = performance.now()
+      redraw()
+    }
+    /** the driver took the context and gave it back: the shadows are gone with the picture */
+    const restored = (): void => {
+      const st = getStudio()
+      if (st) st.shadowAt = -Infinity
+      redraw()
+    }
+    wake.current = ask
+    watchSignLogo(redraw)
+    ask()
+    const canvas = getStudio()?.renderer.domElement
+    window.addEventListener('focus', back)
+    document.addEventListener('visibilitychange', back)
+    canvas?.addEventListener('webglcontextrestored', restored)
     return () => {
       cancelAnimationFrame(raf)
+      window.clearTimeout(timer)
+      wake.current = () => undefined
+      watchSignLogo(null)
+      window.removeEventListener('focus', back)
+      document.removeEventListener('visibilitychange', back)
+      canvas?.removeEventListener('webglcontextrestored', restored)
       // unmounted mid-story (the blast has folded the studio away, or the tab closed under a
       // build): everything the story moved goes back now, not on a frame that will never come
       const run = foldRun.current
@@ -2132,26 +2303,27 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
       }
       fxOn.current = false
     }
-  }, [])
+  }, [compact])
+  // every render of the component may have changed what is on screen (`dirty` above)
+  useEffect(() => wake.current())
 
   const studioRef = getStudio()
   // the card: the pinned hamster, else the one under the pointer — who it is, what it runs on,
   // what it is doing and since when, and the last thing it said (from the log once its bubbles are gone)
   const cardId = pinned ?? hoverId
   const cardHam = cardId && session ? session.hamsters[cardId] ?? null : null
-  let cardLog: SessionState['log'][number] | null = null
-  if (cardHam && session) {
-    for (let k = session.log.length - 1; k >= 0; k--) {
-      if (session.log[k].hid === cardHam.id) {
-        cardLog = session.log[k]
-        break
-      }
-    }
-  }
+  const cardLog = cardHam && session ? lastLine(session, cardHam.id) : null
   const cardLine = cardHam && cardHam.feed.length ? cardHam.feed[cardHam.feed.length - 1].text : cardLog?.text ?? null
   const cardPinned = !!pinned && !!cardHam
   /** somewhere to stand for a hamster: a desk, or a place in the visible queue (the follow menu can look at either) */
   const placed = (id: string): boolean => scene.seats.has(id) || scene.walkers.has(id)
+  if (compact) {
+    return (
+      <section ref={wrapRef} className="desk-wrap desk-studio is-compact" style={{ height }} aria-label={u.studio.label}>
+        <div ref={canvasHost} className="desk-canvas-host" />
+      </section>
+    )
+  }
   return (
     <section
       ref={wrapRef}
@@ -2165,7 +2337,6 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
       <span id={keysId} hidden>{u.studio.keysHelp}</span>
       <div ref={canvasHost} className="desk-canvas-host" />
       {noGl && <div className="office-nogl">{rich(u.studio.noGl)}</div>}
-      <div className="office-vignette" />
       <div ref={flash} className="office-flash" aria-hidden="true" />
       <div className="desk3d-overlay">
         {list.map((h) => (
@@ -2177,7 +2348,7 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
           }}>
             <span className="np-dot" style={{ background: statusDot(h.state) }} />
             <span className={`np-name ${h.id === 'main' ? 'is-main' : ''}`}>{h.id === 'main' ? u.common.mainHamster : h.name.length > 13 ? `${h.name.slice(0, 12)}…` : h.name}</span>
-            <span className="np-sub">{[modelSkin(h.model).label, h.effort].filter(Boolean).join(' · ') || u.studio.state[h.state]}</span>
+            <span className="np-sub">{modelAndEffort(catalog, h.model, h.effort).join(' · ') || u.studio.state[h.state]}</span>
           </div>
         ))}
         {list.map((h) => (
@@ -2263,7 +2434,7 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
                   </button>
                 )}
               </div>
-              <div className="oc-meta">{[cardHam.id === 'main' ? null : cardHam.agentType, modelSkin(cardHam.model).label, cardHam.effort].filter(Boolean).join(' · ')}</div>
+              <div className="oc-meta">{[cardHam.id === 'main' ? null : cardHam.agentType, ...modelAndEffort(catalog, cardHam.model, cardHam.effort)].filter(Boolean).join(' · ')}</div>
               <div className="oc-state">
                 <span className="oc-dot" style={{ background: statusDot(cardHam.state) }} />
                 {u.studio.state[cardHam.state]} · <span ref={cardSince}>{formatDuration(Date.now() - cardHam.since)}</span>
@@ -2284,12 +2455,29 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
           if (el) observe(el)
         }} className="office-sign-tip" aria-hidden="true">{u.studio.signTip}</div>
       </div>
-      <div className="office-header" data-office-ui>
-        <div className="office-heading">
-          <span className="office-eyebrow"><span className="office-live-dot" /> THE HAMSTER STUDIO <span className="office-floor">01F</span></span>
-          <span className="office-title" title={session?.info.cwd}>{session?.title || session?.info.name || u.studio.defaultTitle}</span>
+      <div className="office-header">
+        <div className="office-heading" data-office-ui title={session?.info.cwd}>
+          <span className="office-title">{session?.title || session?.info.name || u.studio.defaultTitle}</span>
+          {session && (
+            <span className="office-sub">
+              {boss && <span className={`office-now ${boss.state === 'waiting' ? 'is-waiting' : ''}`}>{u.studio.state[boss.state]}</span>}
+              <span className="office-folder">{baseName(session.info.cwd)}</span>
+              {(session.linesAdded > 0 || session.linesRemoved > 0) && (
+                <span className="office-changes">
+                  <b className="add">+{session.linesAdded}</b> <b className="rem">−{session.linesRemoved}</b>
+                </span>
+              )}
+              {session.edits.length > 0 && <span className="office-counts">{u.studio.edits(session.edits.length)}</span>}
+              {session.turns > 0 && <span className="office-counts">{u.studio.turns(session.turns)}</span>}
+            </span>
+          )}
         </div>
-        <div className="office-status"><span><i className="status-active" />{u.studio.working} {active}</span><span><i />{u.studio.resting} {list.length - active - waiting}</span>{waiting > 0 && <span className="needs-attention"><i />{u.studio.attention} {waiting}</span>}<span className="office-occupancy" title={u.studio.occupancyTip}><small>{u.studio.colleagues}</small> {Math.min(list.filter((h) => h.id !== 'main').length, OFFICE.staff)} <small>/ {OFFICE.staff}</small></span></div>
+        <div className="office-status" data-office-ui>
+          {waiting > 0 && <span className="needs-attention">{u.studio.attention} {waiting}</span>}
+          <span><b>{active}</b> {u.studio.working}</span>
+          <span><b>{list.length - active - waiting}</b> {u.studio.resting}</span>
+          <span className="office-occupancy" title={u.studio.occupancyTip}><small>{u.studio.colleagues}</small> {seated} <small>/ {OFFICE.staff}</small></span>
+        </div>
       </div>
       {!session && (
         <div className="office-welcome" data-office-ui>
@@ -2323,7 +2511,7 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
           <button className={autoFrame ? 'is-on' : ''} aria-pressed={autoFrame} title={u.studio.autoTip} onClick={() => (autoFrame ? manual() : home())}>{u.studio.auto}</button>
           <span className="control-divider" />
           <button onClick={() => zoomBy(0.8)} aria-label={u.studio.zoomOut} title={u.studio.zoomOut}><IconMinus size={14} /></button>
-          <span className="office-zoom">{zoom}%</span>
+          <span ref={zoomLabel} className="office-zoom">{`${zoomShown.current}%`}</span>
           <button onClick={() => zoomBy(1.25)} aria-label={u.studio.zoomIn} title={u.studio.zoomIn}><IconPlus size={14} /></button>
           <span className="control-divider" />
           <button onClick={overview} data-debug-click="overview">{u.studio.overview}</button>
@@ -2331,7 +2519,7 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
         </div>
       </div>
       {showMap && <div className="office-minimap" data-office-ui>
-        <span>OFFICE MAP <small>{u.studio.mapHint}</small></span>
+        <span>{u.studio.map} <small>{u.studio.mapHint}</small></span>
         <svg viewBox="0 0 100 100" role="img" aria-label={u.studio.mapLabel} onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect()
           const c = sceneFor().camera
@@ -2352,7 +2540,6 @@ function DeskStudioView({ session, height, fx = NO_FX, story = false, shut = fal
         </svg>
       </div>}
       <div className="office-help">{u.studio.helpLeft} <span>·</span> {u.studio.helpRight} <span>·</span> {u.studio.helpWheel} <span>·</span> {u.studio.helpMiddle}</div>
-      {session && <div className="office-metrics"><span>+{session.linesAdded}</span> −{session.linesRemoved}<i />{u.studio.edits(session.edits.length)} <i />{u.studio.turns(session.turns)}</div>}
     </section>
   )
 }
@@ -2367,5 +2554,5 @@ const sameKeep = (a?: KeepSize, b?: KeepSize): boolean => a === b || (!!a && !!b
  */
 export const DeskStudio = memo(
   DeskStudioView,
-  (a, b) => a.session === b.session && a.height === b.height && a.fx === b.fx && a.story === b.story && a.shut === b.shut && sameKeep(a.keep, b.keep),
+  (a, b) => a.session === b.session && a.height === b.height && a.fx === b.fx && a.story === b.story && a.shut === b.shut && a.compact === b.compact && sameKeep(a.keep, b.keep),
 )

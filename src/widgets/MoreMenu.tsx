@@ -67,6 +67,7 @@ const themes = (u: UiStrings): { value: ThemeMode; label: string }[] => [
   { value: 'system', label: u.settings.themeSystem },
 ]
 const sides = (u: UiStrings): { value: DeskSide; label: string }[] => [
+  { value: 'side', label: u.settings.sidebar },
   { value: 'top', label: u.settings.sideTop },
   { value: 'right', label: u.settings.sideRight },
 ]
@@ -203,14 +204,9 @@ function Body({ onUpdate, close }: { onUpdate: () => void; close: () => void }) 
   return (
     <div className="pop-body">
       <CheckRow on={prefs.showSidebar} label={u.settings.sidebar} hint="Ctrl+B" onClick={() => setPrefs({ showSidebar: !prefs.showSidebar })} />
-      <CheckRow on={!prefs.folded} label={u.settings.hamsterGui} onClick={() => setPrefs({ folded: !prefs.folded })} />
+      <CheckRow on={prefs.showReview} label={u.review.title} hint="Ctrl+Shift+G" onClick={() => setPrefs({ showReview: !prefs.showReview })} />
+      <CheckRow on={!prefs.folded} label={u.settings.hamsterGui} debugClick="fold" onClick={() => setPrefs({ folded: !prefs.folded })} />
       <CheckRow on={prefs.restoreTabs} label={u.settings.restoreTabs} onClick={() => setPrefs({ restoreTabs: !prefs.restoreTabs })} />
-      <CheckRow
-        on={prefs.showSidebar && prefs.showLog}
-        label={u.settings.changedFiles}
-        hint={u.settings.sidebar}
-        onClick={() => (prefs.showSidebar && prefs.showLog ? setPrefs({ showLog: false }) : setPrefs({ showSidebar: true, showLog: true }))}
-      />
       <CheckRow on={prefs.onTop} label={u.settings.onTop} onClick={() => setPrefs({ onTop: !prefs.onTop })} />
       <CheckRow on={mini} label={u.settings.mini} hint="Ctrl+Shift+M" debugClick="mini-toggle" onClick={toggleMini} />
       <Segmented label={u.settings.deskSide} value={prefs.deskSide} options={sides(u)} onChange={(v) => setPrefs({ deskSide: v })} />

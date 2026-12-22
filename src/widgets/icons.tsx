@@ -204,3 +204,14 @@ export function IconBranch(p: IconProps) {
     </Svg>
   )
 }
+
+/** the review panel's `넓게 보기`: two arrows pulling apart */
+export function IconWiden(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M5.2 4.6 1.9 8l3.3 3.4" />
+      <path d="M10.8 4.6 14.1 8l-3.3 3.4" />
+      <path d="M2.2 8h11.6" />
+    </Svg>
+  )
+}

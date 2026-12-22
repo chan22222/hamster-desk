@@ -7,8 +7,7 @@
 .turn-toast {
   position: absolute; right: 14px; bottom: 14px; z-index: 30;
   display: flex; align-items: stretch; width: 280px;
-  border: 1px solid var(--line); border-radius: var(--radius-lg);
-  background: var(--surface); box-shadow: var(--shadow-pop);
+  background: var(--pop-bg); overflow: hidden; box-shadow: var(--shadow-pop);
   animation: tt-in 160ms ease-out;
 }
 @keyframes tt-in { from { opacity: 0; transform: translateY(8px); } }
@@ -16,14 +15,14 @@
   display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0;
   padding: 10px 4px 10px 12px; text-align: left;
 }
-.tt-main:hover { background: var(--surface-2); border-radius: var(--radius-lg) 0 0 var(--radius-lg); }
-.tt-line { font-size: 12px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.tt-main:hover, .tt-main:hover + .tt-x { background: #7f858926; }
+.tt-line { font-size: 13px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
 .tt-said { font-size: 12px; color: var(--text-2); line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tt-x { display: flex; align-items: flex-start; padding: 10px 10px 0 6px; color: var(--text-3); border-radius: 0 var(--radius-lg) var(--radius-lg) 0; }
+.tt-x { display: flex; align-items: flex-start; padding: 10px 10px 0 6px; color: var(--text-3); }
 .tt-x:hover { color: var(--text); background: var(--surface-2); }
 
-/* ---- the speech-bubble log (a sidebar section) -------------------------------------------- */
-.side-feedlog { flex: none; max-height: 33%; border-bottom: 1px solid var(--line); }
+/* ---- the activity log (a sidebar section) -- -------------------------------------------- */
+.side-feedlog { flex: none; max-height: 25%; }
 /* The filter keeps its natural width, and in a long language (de `Alle · Gesagt · Getan`) it left the
    search box ~60px — a placeholder cut to `Sprechbl`. Below 110px the filter wraps to a line of its own. */
 .log-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 8px 6px; }
@@ -37,7 +36,7 @@
   display: flex; align-items: baseline; gap: 6px; width: 100%;
   padding: 4px 8px; text-align: left; font-size: 12px; line-height: 1.5; color: var(--text);
 }
-.log-row:hover { background: var(--surface-2); }
+.log-row:hover { background: var(--fill); }
 /* a hamster that has gone home is still in the log, but it is history now */
 .log-row.is-gone { opacity: 0.55; }
 .log-row.kind-act { color: var(--text-2); }
@@ -45,21 +44,21 @@
 .log-time { flex: none; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .log-who { flex: none; max-width: 76px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .log-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.log-n { flex: none; padding: 0 5px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); font-size: 11px; line-height: 16px; }
+.log-n { flex: none; color: var(--text-2); font-size: 12px; font-weight: 600; line-height: 16px; }
 /* a row opened in place: what was really said, in full — the bubble only had room for one line */
-.log-item.is-open { background: var(--surface-2); }
+.log-item.is-open { background: var(--fill); }
 .log-item.is-open .log-text { white-space: normal; overflow: visible; }
 .log-detail { padding: 2px 8px 8px; }
 .log-meta { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .log-raw {
   margin: 4px 0 6px; padding: 6px 8px; max-height: 220px; overflow: auto;
-  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
-  color: var(--text); font: 12px/1.55 ui-monospace, Consolas, monospace;
+  border: 1px solid var(--line); background: var(--surface);
+  color: var(--text); font: 12px/1.55 var(--mono);
   white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
 }
 .log-actions { display: flex; gap: 6px; }
-.log-actions button { padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--text-2); font-size: 11px; }
-.log-actions button:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+.log-actions button { --slab: var(--fill-2); padding: 3px 12px; color: var(--text-2); font-size: 11px; }
+.log-actions button:hover:not(:disabled) { --slab-line: var(--line-strong); color: var(--text); }
 .log-actions button:disabled { opacity: 0.45; cursor: default; }
 /* What stands in for the rows of a long list that are not rendered (src/log/window.ts). Never the
    node the browser keeps in place while the list changes around it: after a jump, it was the only
@@ -73,6 +72,6 @@
 /* ---- the `git diff` toggle in a changed-file preview -------------------------------------- */
 .pv-head { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
 .pv-head .pv-label { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pv-diff { flex: none; padding: 2px 7px; border-radius: var(--radius); border: 1px solid var(--line-strong); color: var(--text-2); font-size: 11px; }
-.pv-diff:hover { background: var(--surface-3); color: var(--text); }
-.pv-diff.is-on { background: var(--surface-3); color: var(--text); border-color: var(--line-strong); }
+.pv-diff { --slab: var(--fill-2); flex: none; padding: 3px 11px; color: var(--text-2); font-size: 11px; }
+.pv-diff:hover { --slab-line: var(--line-strong); color: var(--text); }
+.pv-diff.is-on { --slab: var(--sel); color: var(--on-sel); }

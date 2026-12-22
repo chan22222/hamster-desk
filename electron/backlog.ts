@@ -123,6 +123,9 @@ export class EventBacklog {
       case 'usage_windows':
         this.global.set(`usage_windows:${e.profileId}`, item)
         return
+      case 'models':
+        this.global.set(`models:${e.profileId}`, item)
+        return
       case 'version':
       case 'app_update':
         this.global.set(e.kind, item)

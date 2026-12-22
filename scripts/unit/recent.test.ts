@@ -19,6 +19,7 @@ test('baseName and dirKey: the tab title and the identity of a folder', () => {
   assert.equal(baseName('/home/me/proj'), 'proj')
   assert.equal(baseName('C:\\'), 'C:')
   assert.equal(dirKey('C:\\Proj\\'), dirKey('c:\\proj'))
+  assert.equal(dirKey('C:/Proj/shop'), dirKey('c:\\proj\\shop'))
 })
 
 test('relTime: worded in the UI language, read at the moment it is asked', () => {

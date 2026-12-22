@@ -16,7 +16,6 @@ export const ko = {
     copied: '복사됨',
     later: '나중에',
     recheck: '다시 확인',
-    open: '열기',
     terminal: '터미널',
     loading: '불러오는 중…',
     reading: '읽는 중…',
@@ -78,8 +77,6 @@ export const ko = {
     closeTerminal: '터미널 닫기',
     closeRunningNote: '이 터미널에서 Claude 가 실행 중이에요. 닫으면 하던 일이 멈춥니다.',
     closeAnyway: '그래도 닫기',
-    noFrontTerminal: '앞에 열린 터미널이 없어요',
-    cannotMoveRunning: 'claude 가 실행 중인 터미널은 옮길 수 없어요. 새 탭으로 여세요.',
     /** the title of the tab `claude update` runs in */
     updateTab: '업데이트',
     /** the title of the tab `claude --continue` runs in */
@@ -120,7 +117,6 @@ export const ko = {
     /** the studio on/off switch — off blows the office up, on builds it again */
     hamsterGui: '햄스터 GUI',
     restoreTabs: '시작할 때 지난 탭 다시 열기',
-    changedFiles: '바뀐 파일',
     onTop: '항상 위',
     mini: '미니 모드',
     deskSide: '책상 위치',
@@ -291,21 +287,30 @@ export const ko = {
 
   /** the sidebar (src/sidebar/Sidebar.tsx, src/widgets/RecentList.tsx) */
   sidebar: {
-    changedFiles: '바뀐 파일',
-    feedLog: '말풍선 로그',
+    agents: '에이전트',
+    feedLog: '활동 로그',
     explore: '탐색',
     searchHere: '이 폴더에서 검색',
     searchLabel: '폴더·파일 검색',
-    drive: '드라이브',
-    moveTerminal: '터미널 이동',
+    /** the path button's menu */
+    jump: '다른 폴더로 가기',
+    above: '위쪽 폴더',
+    favorites: '즐겨찾기',
+    drives: '드라이브',
+    moveTerminal: '지금 터미널을 여기로',
     moveTip: (path: string) => `${path}\n앞에 있는 터미널을 이 폴더로 옮겨요 (cd)`,
-    newTab: '터미널 새 탭',
-    newTabTip: (path: string) => `${path}\n이 폴더의 터미널을 새 탭으로 열어요`,
+    openHere: '이 폴더에서 새 터미널',
+    /** the same, on a folder's row: short */
+    openRow: '새 터미널',
+    openHereTip: (path: string) => `${path}\n이 폴더의 터미널을 새 탭으로 열어요`,
+    backToTerminal: '터미널 폴더로',
+    backTip: (path: string) => `${path}\n앞 터미널이 있는 폴더로 돌아가요`,
+    mentionTip: (path: string) => `${path}\nClaude 입력창에 이 파일을 @ 로 넣어요`,
     parent: '상위 폴더',
     favorite: '즐겨찾기',
     unfavorite: '즐겨찾기 해제',
     browse: '폴더 찾아보기',
-    dirTip: (path: string) => `${path}\n클릭: 들어가기 · 더블클릭: 터미널 열기`,
+    dirTip: (path: string) => `${path}\n클릭: 들어가기 · 우클릭: 메뉴`,
     fileTip: (path: string) => `${path}\n더블클릭: 기본 앱으로 열기 · 우클릭: 메뉴`,
     width: '사이드바 폭',
     widthTip: '끌어서 폭 조절 · 더블클릭: 기본값',
@@ -321,6 +326,44 @@ export const ko = {
     folderGone: '폴더를 찾을 수 없어요.',
     recentTip: (path: string) => `${path}\n클릭: 여기서 터미널 열기`,
     removeFromList: '목록에서 지우기',
+  },
+
+  /** the review panel (src/review/ReviewPanel.tsx) */
+  review: {
+    title: '변경 검토',
+    tip: '변경 검토 (Ctrl+Shift+G)\n커밋하지 않은 변경과 diff 를 봐요',
+    all: '전체',
+    session: '이 세션',
+    clean: '커밋하지 않은 변경이 없어요.',
+    notRepo: 'git 저장소가 아니에요. 이 세션이 고친 파일만 보여요.',
+    noTerminal: '앞에 열린 터미널이 없어요.',
+    failed: (why: string) => `git 을 읽지 못했어요: ${why}`,
+    widen: '넓게 보기',
+    narrow: '원래 폭으로',
+    width: '검토 패널 폭',
+    widthTip: '끌어서 폭 조절 · 더블클릭: 기본값',
+    lineTip: '클릭: 의견 달기 · Shift+클릭: 여러 줄',
+    placeholder: 'Claude 에게 남길 의견',
+    add: '의견 추가',
+    remove: '의견 지우기',
+    pending: (n: number) => `의견 ${n}개`,
+    clear: '모두 지우기',
+    send: 'Claude 입력창에 넣기',
+    sendTip: '바로 보내지 않아요. 터미널에서 확인하고 Enter 를 누르세요.',
+    sendNoClaude: '앞 터미널에서 claude 가 실행 중일 때 넣을 수 있어요.',
+    binary: '바이너리 파일이라 내용을 보여 줄 수 없어요.',
+    sameText: '내용은 그대로이고 이름이나 권한만 바뀌었어요.',
+    tooMany: '파일이 많아서 일부만 보여요.',
+    by: (who: string) => `고친 쪽: ${who}`,
+    /** what happened to a file, by git's word for it */
+    status: {
+      modified: '수정',
+      added: '추가',
+      deleted: '삭제',
+      renamed: '이름 바뀜',
+      untracked: '새 파일',
+      conflict: '충돌',
+    },
   },
 
   /** the `실행` menu (src/sidebar/Sidebar.tsx, labels from electron/project-actions.ts) */
@@ -368,7 +411,7 @@ export const ko = {
       leaving: '퇴근 중',
     },
     newColleague: '새 동료',
-    feedTip: (raw: string) => `${raw}\n\n클릭: 말풍선 로그에서 자세히 · 우클릭: 닫기`,
+    feedTip: (raw: string) => `${raw}\n\n클릭: 활동 로그에서 자세히 · 우클릭: 닫기`,
     defaultTitle: '작은 동료들의 작업실',
     working: '작업',
     resting: '휴식',
@@ -405,7 +448,7 @@ export const ko = {
     keysHelp: '방향키 이동 · + / − 확대·축소 · Home 자동 카메라 · Esc 고정 해제',
     /** the hamster card: the hint under it while it follows the pointer, and the pinned card's button */
     cardHint: '클릭: 고정 · 더블클릭: 가까이 보기',
-    cardLog: '말풍선 로그에서 보기',
+    cardLog: '활동 로그에서 보기',
     /** the studio's bottom-right counters */
     edits: (n: number) => `편집 ${n}`,
     turns: (n: number) => `턴 ${n}`,
@@ -439,7 +482,21 @@ export const ko = {
     modelTip: (model: string) => `모델: ${model} (/model)`,
     changeModel: '모델 바꾸기',
     modelHead: '모델 (/model)',
-    modelHints: { fable: '가장 어렵고 긴 작업', opus: '복잡한 일상 작업', sonnet: '단순 작업에 효율적', haiku: '짧은 질문에 가장 빠름' },
+    /**
+     * Claude Code's own one-line description of a model → the same in this language. Keyed by the
+     * sentence, not by the model: when the CLI words one differently, its own (English) sentence is
+     * shown until a translation is added here, never a translation of something it no longer says.
+     */
+    modelHints: {
+      'For your toughest challenges': '가장 어렵고 긴 작업',
+      'For complex work and everyday tasks': '복잡한 작업과 일상 작업',
+      'Most efficient for simpler tasks': '단순 작업에 효율적',
+      'Fastest for quick answers': '짧은 질문에 가장 빠름',
+    } as Record<string, string>,
+    modelDefault: '기본',
+    modelDefaultTip: '이 계정의 기본 모델 (Claude Code 의 default)',
+    modelOlder: (n: number) => `이전 모델 ${n}개`,
+    modelNone: 'Claude Code 가 아직 모델 목록을 알려 주지 않았어요.',
     compactHint: '압축 권장',
     compactTipFull: (pct: number) => `컨텍스트가 ${pct}% 찼어요. 대화를 압축합니다.`,
     compactTip: '대화를 압축해 컨텍스트를 비웁니다.',
@@ -511,20 +568,20 @@ export const ko = {
         'plan-review': '서브에이전트(Agent 도구)로 나눠 병렬로 처리하고, 끝나면 검토 서브에이전트에게 한 번 확인시켜.',
       },
       /** the CLI has no word for "one tier below", so the line spells the mapping out */
-      modelLower: '서브에이전트는 메인보다 한 단계 낮은 모델로 띄워 (Agent 도구의 model 옵션: fable→opus, opus→sonnet, sonnet→haiku).',
+      modelLower: (ladder: string) => `서브에이전트는 메인보다 한 단계 낮은 모델로 띄워 (Agent 도구의 model 옵션: ${ladder}).`,
       model: (m: string) => `서브에이전트는 model: ${m} 으로 띄워 (Agent 도구의 model 옵션).`,
       effort: (e: string) => `서브에이전트의 노력 수준은 effort: ${e} 로 (Agent 도구의 effort 옵션).`,
     },
   },
 
-  /** the bubble log (src/log/FeedLog.tsx) */
+  /** the activity log (src/log/FeedLog.tsx) */
   feed: {
     all: '전체',
     say: '말',
     act: '활동',
     noSession: '아직 세션이 없어요.',
-    search: '말풍선 검색',
-    searchLabel: '말풍선 로그 검색',
+    search: '활동 검색',
+    searchLabel: '활동 로그 검색',
     kind: '종류',
     noLog: '아직 기록이 없어요.',
     noMatch: '찾는 말이 없어요.',

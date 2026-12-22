@@ -5,7 +5,7 @@
 //
 // No DOM here — only three's vector math — so the node test can exercise it.
 import * as THREE from 'three'
-import { BUBBLE_H, H_OFFICE } from './office-world'
+import { BUBBLE_H, FEED_RISE, H_OFFICE } from './office-world'
 
 export interface Camera {
   scale: number
@@ -415,6 +415,63 @@ export function autoFrameCamera(
     if (bottom === null || bottom <= h || c.scale <= minScale + 1e-6) break
     cap = Math.max(minScale, c.scale * 0.94)
   }
+  c.initialized = true
+}
+
+/** the compact box never backs away further than this: past it a crowded office is specks, and the ones at the edge may be cut */
+export const COMPACT_MIN_SCALE = 0.5
+/** clear space around the hamsters in the compact box: px, and world units (half a hamster and a little of its desk) */
+const COMPACT_PAD = 4
+const COMPACT_ROOM = 30
+
+/**
+ * The framing of the compact box in the sidebar. `autoFrameCamera` keeps a header band, a controls
+ * strip and sky for bubbles clear, which together are more than the box is high; here the only thing
+ * to fit is the hamsters themselves, from the floor they stand on to the tips of their ears. It fits
+ * the points they stand on rather than a rectangle round them: seen from the corner of the room the
+ * empty corners of that rectangle took up almost half of the box.
+ */
+export function compactFrameCamera(c: Camera, points: readonly { x: number; z: number }[], w: number, h: number, maxScale = FRAME_MAX_SCALE): void {
+  if (!points.length) return
+  const xs = points.map((p) => p.x)
+  const zs = points.map((p) => p.z)
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2
+  const cz = (Math.min(...zs) + Math.max(...zs)) / 2
+  /** the box they take up on screen, floor to ears; null when one is behind the camera */
+  const extent = (): { l: number; r: number; t: number; b: number } | null => {
+    const basis = basisOf(c, fitBasis)
+    const e = { l: Infinity, r: -Infinity, t: Infinity, b: -Infinity }
+    for (const q of points) for (const y of [H_OFFICE, H_OFFICE + BUBBLE_H - FEED_RISE]) {
+      const p = worldToScreen(c, { x: q.x, y, z: q.z }, w, h, basis)
+      if (p.behind) return null
+      e.l = Math.min(e.l, p.x); e.r = Math.max(e.r, p.x)
+      e.t = Math.min(e.t, p.y); e.b = Math.max(e.b, p.y)
+    }
+    return e
+  }
+  // Put them in the middle at a scale, floor and heads together, and say whether they fit. Only what
+  // is no larger than the box is slid into its middle: at a scale far too close the middle of the
+  // heads lies near or above the horizon, and dragging the ground there threw the camera a million
+  // units away — where, seen from that far, everything "fits".
+  const fits = (scale: number): boolean => {
+    c.scale = scale
+    centerOn(c, cx, cz, w / 2, h / 2, w, h)
+    const at = extent()
+    if (!at || at.b - at.t > h || at.r - at.l > w) return false
+    panCamera(c, { x: (at.l + at.r) / 2, y: (at.t + at.b) / 2 }, { x: w / 2, y: h / 2 }, w, h)
+    const e = extent()
+    const room = COMPACT_PAD + (COMPACT_ROOM * h) / (2 * TAN_HALF * distanceFor(scale))
+    return !!e && e.l >= room && e.r <= w - room && e.t >= COMPACT_PAD && e.b <= h - room
+  }
+  let lo = COMPACT_MIN_SCALE
+  let hi = Math.max(lo, maxScale)
+  if (fits(hi)) lo = hi
+  else for (let k = 0; k < 14; k++) {
+    const mid = (lo + hi) / 2
+    if (fits(mid)) lo = mid
+    else hi = mid
+  }
+  fits(lo)
   c.initialized = true
 }
 

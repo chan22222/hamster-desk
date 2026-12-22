@@ -1,0 +1,77 @@
+/* The review panel (ReviewPanel.tsx): the uncommitted files, and one of them as a diff. */
+
+.review { position: relative; z-index: 2; flex: none; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); border-left: 1px solid var(--line); }
+/* over the terminal: a narrow window, or read wide. The sidebar stays (`--left-w`, App.tsx). */
+.review.is-cover { position: absolute; z-index: 3; top: 0; right: 0; bottom: 0; left: var(--left-w, 0); border-left: 0; }
+.rv-resize { position: absolute; top: 0; left: -3px; width: 6px; height: 100%; z-index: 5; cursor: col-resize; }
+.rv-resize:hover, .rv-resize:active { background: var(--fill-2); }
+
+.rv-head { display: flex; align-items: center; gap: 8px; flex: none; height: 40px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); }
+.rv-head .icon-btn { width: 28px; }
+.rv-head .seg-btn { padding: 2px 8px; font-size: 11.5px; }
+.rv-title { flex: none; font-size: 13px; font-weight: 600; color: var(--text); }
+.rv-branch { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-size: 12px; color: var(--text-3); }
+.rv-branch svg { flex: none; }
+.rv-branch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-gap { flex: 1; }
+.rv-n { display: inline-flex; gap: 6px; flex: none; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rv-n .add { color: var(--ok-text); }
+.rv-n .rem { color: var(--danger); }
+.rv-note { margin: 0; padding: 12px; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
+.rv-plain { flex: 1; min-height: 0; overflow-y: auto; }
+
+/* ---- the files --------------------------------------------------------------------------- */
+.rv-files { flex: none; max-height: 34%; overflow-y: auto; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.review.is-cover .rv-files { max-height: 28%; }
+.rv-file { display: flex; align-items: baseline; gap: 8px; width: 100%; height: 26px; padding: 0 8px; font-size: 12px; line-height: 26px; text-align: left; color: var(--text); }
+.rv-file:hover { --slab: var(--fill); }
+.rv-file.is-on { --slab: var(--fill-2); box-shadow: inset 2px 0 0 var(--accent); }
+.rv-file:focus-visible { outline-offset: -2px; }
+.rv-letter { flex: none; width: 12px; font: 600 11px/26px var(--mono); text-align: center; color: var(--text-3); }
+.rv-letter.is-added, .rv-letter.is-untracked { color: var(--ok-text); }
+.rv-letter.is-deleted, .rv-letter.is-conflict { color: var(--danger); }
+.rv-letter.is-modified, .rv-letter.is-renamed { color: var(--info); }
+.rv-name { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the end of the path is what tells two folders apart, so it is the start that is cut */
+.rv-dir { flex: 1 1 0; min-width: 0; font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.rv-file .rv-n { margin-left: auto; }
+
+/* ---- the diff ---------------------------------------------------------------------------- */
+.rv-diff { flex: 1; min-height: 0; overflow-y: auto; }
+/* a long diff is thousands of rows: the hunks out of view are not laid out until they come in */
+.rv-hunk { content-visibility: auto; contain-intrinsic-size: auto 320px; }
+.rv-hunk-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px 0 12px; background: var(--surface-2); font: 11px var(--mono); color: var(--text-3); }
+.rv-hunk-head > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-hunk-add { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 20px; flex: none; color: var(--text-3); }
+.rv-hunk-add:hover { --slab: var(--fill-2); color: var(--text); }
+/* Wrapped, not scrolled sideways: the panel is narrow, and a line has to be readable where it is. */
+.rv-line { display: grid; grid-template-columns: 46px minmax(0, 1fr); font: 12px/1.55 var(--mono); }
+.rv-line code { padding: 0 10px 0 18px; background: none; color: var(--text); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; text-indent: -10px; }
+.rv-line code::before { content: ''; display: inline-block; width: 10px; text-indent: 0; }
+.rv-line.is-add code::before { content: '+'; color: var(--ok-text); }
+.rv-line.is-del code::before { content: '−'; color: var(--danger); }
+.rv-line.is-add { background: var(--diff-new-bg); }
+.rv-line.is-del { background: var(--diff-old-bg); }
+.rv-no { padding-right: 8px; text-align: right; font-size: 11px; line-height: 18.6px; color: var(--text-3); user-select: none; cursor: pointer; font-variant-numeric: tabular-nums; }
+.rv-no:hover { background: var(--sel); color: var(--on-sel); }
+.rv-line.is-picked .rv-no { background: var(--sel); color: var(--on-sel); }
+
+/* ---- comments ---------------------------------------------------------------------------- */
+.rv-comment, .rv-box { margin: 6px 10px 8px 46px; padding: 8px 10px; border: 1px solid var(--line-strong); background: var(--pop-bg); font-size: 12.5px; }
+.rv-comment { display: flex; align-items: flex-start; gap: 8px; }
+.rv-where { flex: none; font: 11px/1.6 var(--mono); color: var(--text-3); }
+.rv-said { flex: 1; min-width: 0; line-height: 1.5; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rv-x { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none; color: var(--text-3); }
+.rv-x:hover { --slab: var(--fill); color: var(--text); }
+.rv-box { display: flex; flex-direction: column; gap: 6px; border-color: var(--accent); }
+.rv-box textarea { width: 100%; min-height: 40px; padding: 0; resize: vertical; border: 0; background: none; color: var(--text); font: inherit; line-height: 1.5; outline: none; }
+.rv-box textarea::placeholder { color: var(--text-3); }
+.rv-box-row { display: flex; justify-content: flex-end; gap: 6px; }
+.rv-btn { --slab: var(--fill); height: 26px; padding: 0 10px; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.rv-btn:hover:not(:disabled) { --slab: var(--fill-2); color: var(--text); }
+.rv-btn.is-main { --slab: var(--accent); color: var(--on-accent); font-weight: 600; }
+.rv-btn.is-main:hover:not(:disabled) { --slab: var(--accent-hover); color: var(--on-accent); }
+.rv-btn:disabled { opacity: 0.45; cursor: default; }
+.rv-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: none; padding: 9px 10px 9px 12px; border-top: 1px solid var(--line); }
+.rv-count { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.rv-foot-note { flex: 1 1 100%; margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }

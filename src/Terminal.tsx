@@ -6,6 +6,7 @@ import '@xterm/xterm/css/xterm.css'
 import { ui } from './i18n'
 import { runInTerminal, useDesk, type Workspace } from './store'
 import { usePainted, type Painted } from './widgets/theme'
+import { registerPaste } from './term/live'
 import { pathsForPaste, programOwnsClick, sanitizePaste } from './term/paste'
 import { throttleTrailing } from './term/fit'
 import { createSearchAddon, probeTermVerbose, searchOptions, termLog, type TermSearcher } from './term/search'
@@ -14,24 +15,24 @@ import { TermSearch } from './term/TermSearch'
 // The terminal is dark in *both* themes: Claude Code paints this pane with its own palette, and a
 // light background would swallow every dim colour it uses. Dark mode only deepens the background,
 // so the pane stops being the one dark rectangle and simply matches the app around it (--term-bg).
-// The cursor and the selection are the app's accent (styles.css --accent, the dark value in both
+// The cursor and the selection are the app's own (styles.css --accent, the dark value in both
 // because the pane is dark in both), not a colour of Claude Code's own.
 const THEME: Record<Painted, Record<string, string>> = {
   light: {
-    background: '#121814',
-    foreground: '#dfe6da',
-    cursor: '#e0855f',
-    selectionBackground: '#b04f2c66',
-    black: '#12181a',
-    brightBlack: '#8b968d',
+    background: '#141517',
+    foreground: '#e3e6e7',
+    cursor: '#f3f5f5',
+    selectionBackground: '#f3f5f540',
+    black: '#141517',
+    brightBlack: '#8e9599',
   },
   dark: {
-    background: '#0e1310',
-    foreground: '#e3eade',
-    cursor: '#ea9a78',
-    selectionBackground: '#c25d3766',
-    black: '#0d120f',
-    brightBlack: '#8f9a91',
+    background: '#0f1011',
+    foreground: '#e6e9ea',
+    cursor: '#f3f5f5',
+    selectionBackground: '#f3f5f540',
+    black: '#0f1011',
+    brightBlack: '#92999d',
   },
 }
 
@@ -81,7 +82,7 @@ function webLink(uri: string): string | null {
 function isWindowShortcut(e: KeyboardEvent): boolean {
   if (!e.ctrlKey || e.altKey) return false
   const key = e.key.toLowerCase()
-  if (e.shiftKey) return key === 'w' || key === 'm' || key === '+'
+  if (e.shiftKey) return key === 'w' || key === 'm' || key === 'g' || key === '+'
   if (key === 'b' || key === 'f' || key === 't' || key === '`') return true
   if (key === '=' || key === '+' || key === '-' || key === '0') return true
   return key.length === 1 && key >= '1' && key <= '9'
@@ -324,6 +325,7 @@ export const TerminalPane = memo(function TerminalPane({ ws, visible }: { ws: Wo
     let id: number | null = null
     let disposed = false
     let firstRun: ReturnType<typeof setTimeout> | null = null
+    let unregister: (() => void) | null = null
     const offData = bridge.pty.onData((pid, data) => {
       if (pid === id) term.write(data)
     })
@@ -348,6 +350,11 @@ export const TerminalPane = memo(function TerminalPane({ ws, visible }: { ws: Wo
         }
         id = info.id
         bind(ws.id, info.id, info.cwd)
+        unregister = registerPaste(info.id, (text) => {
+          if (!term.modes.bracketedPasteMode) return false // a shell would run it line by line
+          pasteText(text)
+          return true
+        })
         bridge.pty.resize(info.id, term.cols, term.rows) // the grid may have changed while it started
         const first = ws.initialCommand ?? ws.runOnce
         // give the shell a moment to print its prompt before typing into it
@@ -394,6 +401,7 @@ export const TerminalPane = memo(function TerminalPane({ ws, visible }: { ws: Wo
 
     return () => {
       disposed = true
+      unregister?.()
       ro.disconnect()
       refit.cancel()
       if (firstRun) clearTimeout(firstRun)

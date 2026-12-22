@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AppUpdateInfo, DeskEvent, EffortLevel, GitInfo, LogItem, Profile, ProfilesState, SessionInfo, StatusSnapshot, ToolAction, TurnSummary, TurnToast, VersionInfo } from '@shared/events'
+import type { AppUpdateInfo, DeskEvent, EffortLevel, GitInfo, LogItem, ModelCatalog, Profile, ProfilesState, SessionInfo, StatusSnapshot, ToolAction, TurnSummary, TurnToast, VersionInfo } from '@shared/events'
 import { DEFAULT_PROFILE_ID } from '@shared/events'
 import { setLang, t, ui, type PrefLang } from './i18n'
 import { cancelSummary, requestSummary } from './bubbles/summarize'
@@ -147,8 +147,8 @@ export interface Workspace {
 
 /** `system` keeps following the OS for as long as it is picked. */
 export type ThemeMode = 'light' | 'dark' | 'system'
-/** where the studio sits relative to the terminal */
-export type DeskSide = 'top' | 'right'
+/** where the studio sits: small in the sidebar, over the list of agents, or large above / right of the terminal */
+export type DeskSide = 'side' | 'top' | 'right'
 
 export interface Prefs {
   /** studio height when it sits above the terminal */
@@ -158,8 +158,11 @@ export interface Prefs {
   deskSide: DeskSide
   sidebarW: number
   showSidebar: boolean
-  /** the sidebar's "changed files" section is expanded */
-  showLog: boolean
+  /** the review panel on the right: every uncommitted change of the repository, and its diff (src/review) */
+  showReview: boolean
+  reviewW: number
+  /** the sidebar's "agents" section is expanded */
+  showAgents: boolean
   /** the sidebar's file browser section is expanded */
   showExplorer: boolean
   onTop: boolean
@@ -179,14 +182,14 @@ export interface Prefs {
   }
   /** terminal font size in px (10–24) */
   termFont: number
-  /** the sidebar's "말풍선 로그" section is expanded */
+  /** the sidebar's activity log section is expanded */
   showFeedLog: boolean
   /**
    * Heights (px) of the two upper sidebar sections, dragged by the handle under each. `null` is the
    * automatic layout: as tall as the content, a third of the sidebar at most. The file browser has
    * no height of its own — it takes what the other two leave.
    */
-  sideChangedH: number | null
+  sideAgentsH: number | null
   sideFeedH: number | null
   /** reopen the terminals of the last run at start; off = start on the empty start card */
   restoreTabs: boolean
@@ -195,10 +198,12 @@ export interface Prefs {
 export const DEFAULT_PREFS: Prefs = {
   deskH: 420,
   deskW: 520,
-  deskSide: 'top',
+  deskSide: 'side',
   sidebarW: 248,
-  showSidebar: false,
-  showLog: true,
+  showSidebar: true,
+  showReview: false,
+  reviewW: 460,
+  showAgents: true,
   showExplorer: true,
   onTop: false,
   folded: false,
@@ -211,7 +216,7 @@ export const DEFAULT_PREFS: Prefs = {
   notify: { permission: true, question: true, turnEnd: false, sound: false },
   termFont: 14,
   showFeedLog: true,
-  sideChangedH: null,
+  sideAgentsH: null,
   sideFeedH: null,
   restoreTabs: false,
 }
@@ -227,6 +232,8 @@ interface DeskStore {
   usage: StatusSnapshot | null
   /** the same, per account: rate limits belong to whoever is logged in (see `usageOf`) */
   usageByProfile: Record<string, StatusSnapshot>
+  /** profile id → the models that account can pick, as its Claude Code lists them (src/session/models.ts reads it) */
+  modelsByProfile: Record<string, ModelCatalog>
   /** the accounts this app knows; always starts with the default one */
   profiles: Profile[]
   /** the account new terminals open under */
@@ -290,8 +297,8 @@ interface DeskStore {
   /** optimistic: the app just sent `/effort <level>` to this session */
   setSessionEffort(sessionId: string, level: EffortLevel): void
   /**
-   * optimistic: the app just sent `/model <alias>` to this session, and `model` is the id the alias
-   * resolves to. The next assistant message or status snapshot replaces it with what the CLI
+   * optimistic: the app just sent `/model <value>` to this session, and `model` is the id the CLI
+   * says that value resolves to. The next assistant message or status snapshot replaces it with what the CLI
    * really switched to.
    */
   setSessionModel(sessionId: string, model: string): void
@@ -392,8 +399,12 @@ export function freezePrefs(): void {
  *     default once, and whatever is switched on after that is kept.
  * 4 — `notify.turnEnd` went from on to off by default, for the same reason: a stored `true` is
  *     the old default, not a choice, and takes the new default once.
+ * 5 — the studio moved from above the terminal into the sidebar: a stored `deskSide: 'top'` is the
+ *     old default and takes the new one once; `right` was somebody's choice and stays. The sidebar
+ *     went from closed to open with it, so a stored `showSidebar: false` goes the same way — kept,
+ *     it would have hidden the studio altogether.
  */
-const PREFS_VERSION = 4
+const PREFS_VERSION = 5
 
 /** which version wrote this bag; anything without a stamp predates the field */
 const prefsVersionOf = (raw: unknown): number => {
@@ -411,15 +422,19 @@ const storedPrefs = (p: Prefs): UiBag => ({ ...p, v: PREFS_VERSION })
  * `showFolders` was this pref's name before the sidebar replaced the folder panel.
  */
 export function adoptPrefs(raw: unknown): Prefs {
-  const { showFolders, v: _v, ...rest } = (raw && typeof raw === 'object' ? raw : {}) as Partial<Prefs> & { showFolders?: boolean; v?: number }
-  if (prefsVersionOf(raw) < 2) delete rest.showLog // meaning changed: take the new default instead
+  // taken out by name: the keys of sections that are gone, which would be written back for ever
+  const { showFolders, showLog: _l, showSidePanel: _p, sideChangedH: _h, v: _v, ...rest } = (raw && typeof raw === 'object' ? raw : {}) as Partial<Prefs> & { showFolders?: boolean; showLog?: unknown; showSidePanel?: unknown; sideChangedH?: unknown; v?: number }
   if (prefsVersionOf(raw) < 3) delete rest.bubbleSummary // the default changed: see PREFS_VERSION
   if (prefsVersionOf(raw) < 4 && rest.notify && typeof rest.notify === 'object') delete (rest.notify as Partial<Prefs['notify']>).turnEnd
+  if (prefsVersionOf(raw) < 5) {
+    if (rest.deskSide === 'top') delete rest.deskSide
+    if (rest.showSidebar === false) delete rest.showSidebar
+  }
   const prefs: Prefs = { ...DEFAULT_PREFS, ...rest }
   // `notify` is the one nested group: a spread would replace it wholesale, so a file written
   // before a toggle existed would come back missing that key instead of taking its default.
   prefs.notify = { ...DEFAULT_PREFS.notify, ...(rest.notify && typeof rest.notify === 'object' ? rest.notify : undefined) }
-  if (rest.showSidebar === undefined && typeof showFolders === 'boolean') prefs.showSidebar = showFolders
+  if (rest.showSidebar === undefined && showFolders === true) prefs.showSidebar = true
   setLang(prefs.lang)
   return prefs
 }
@@ -827,6 +842,7 @@ export const useDesk = create<DeskStore>((set, get) => {
     ptyWaiting: {},
     usage: null,
     usageByProfile: {},
+    modelsByProfile: {},
     profiles: [{ id: DEFAULT_PROFILE_ID, name: ui().main.accountN(1), dir: null }],
     currentProfileId: DEFAULT_PROFILE_ID,
     cliAccountHidden: false,
@@ -1137,6 +1153,13 @@ export const useDesk = create<DeskStore>((set, get) => {
           updSession(e.sessionId, (s) => ({ ...s, compactedAt: e.ts }))
           say(e.sessionId, 'main', fixed(t().compacting, 'talk'))
           return
+        case 'models': {
+          const { kind: _kind, ...catalog } = e
+          const had = st.modelsByProfile[e.profileId]
+          if (had && had.ts > e.ts) return
+          set({ modelsByProfile: { ...st.modelsByProfile, [e.profileId]: catalog } })
+          return
+        }
         case 'usage_windows': {
           // The CLI's own usage query (electron/usage-query.ts): the only source of the per-model
           // weekly windows, and fresher than the status line for the other two. Laid over whatever
@@ -1273,18 +1296,14 @@ export function externalSessions(sessions: Record<string, SessionState>): Sessio
     .sort((a, b) => b.info.startedAt - a.info.startedAt)
 }
 
-export function isEffortLevel(v: string | null | undefined): v is EffortLevel {
-  return v === 'low' || v === 'medium' || v === 'high' || v === 'xhigh' || v === 'max'
-}
-
 // ---- running a command in an embedded terminal --------------------------------------------
 const CR = '\r'
 
 /**
  * Type `command` into a terminal and run it.
  *
- * The text and the Enter have to be two separate writes. PowerShell's PSReadLine turns on
- * bracketed paste, and a single write carrying both is one pasted block: the CR inside it becomes
+ * The text and the Enter have to be two separate writes. PSReadLine takes a chunk of input that
+ * arrives at once for a paste, and a single write carrying both is one pasted block: the CR inside it becomes
  * a line break in the editing buffer instead of accepting the line, so the command sits at the
  * prompt and the user has to press Enter themselves. Two writes arrive at ConPTY as two input
  * chunks, which puts the Enter outside the paste block where it is a real Enter.

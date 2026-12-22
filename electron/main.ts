@@ -3,8 +3,10 @@ import { appendFileSync, promises as fsp, readdirSync, rmSync, type Dirent } fro
 import { basename, isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DeskWatcher } from './watcher'
-import { DEFAULT_PROFILE_ID, type BubbleRequest, type DelegationState, type DeskEvent, type DirEntry, type FileEntry, type NotifyRequest, type Profile, type ProfilesState, type SessionInfo, type StatusSnapshot, type UiState, type AppUpdateInfo } from '../shared/events'
+import { processAlive } from './watcher/processes'
+import { DEFAULT_PROFILE_ID, type BubbleRequest, type DelegationState, type DeskEvent, type DirEntry, type FileEntry, type ModelCatalog, type NotifyRequest, type Profile, type ProfilesState, type SessionInfo, type StatusSnapshot, type UiState, type AppUpdateInfo } from '../shared/events'
 import { spawnPty, PromptDetector, type PtyHandle } from './pty'
+import { OutputBatch, scanParts } from './pty-batch'
 import { WaitingGate } from './prompt'
 import { HAMSTER_HOME, StatusWatcher, installStatusLine, uninstallStatusLine, statusLineState, refreshStatusScripts } from './statusline'
 import { addProfile, adoptOrphanProfiles, baseDirOf, configDirOf, deleteProfileDir, loadProfiles, profileOfConfigDir, removeProfile, renameProfile, setCurrentProfile, showDefaultProfile, withEmails } from './profiles'
@@ -13,6 +15,7 @@ import { checkVersion } from './version'
 import { BubbleSummarizer } from './summarize'
 import { FiveHourStarter } from './five-hour'
 import { UsageQuerier } from './usage-query'
+import { loadCatalogs, storeCatalog } from './model-catalog'
 import { sanitizeConfig as sanitizeDelegation, storeConfig as storeDelegation, syncDelegation } from './delegation'
 import { cleanupLegacyHarness } from './legacy'
 import { claudeLanguage, tr } from './lang'
@@ -21,7 +24,7 @@ import { ToastHost } from './toast-window'
 import { attachWindowStateSaver, isMini, persistWindowState, readWindowState, setMini } from './window-state'
 import { listTranscripts } from './transcripts'
 import { detectProject } from './project-actions'
-import { gitDiff, gitInfo } from './git'
+import { gitChanges, gitDiff, gitInfo, gitReview } from './git'
 import { COMMITS_URL, buildCommit, checkAppUpdate, repoDirOf, startSelfUpdate } from './app-update'
 import { checkRelease, downloadRelease, installRelease, isInstalled, releaseInfo } from './app-release'
 import { bootMark, logError, writeBootLog } from './boot-log'
@@ -404,7 +407,7 @@ function createWindow(): void {
     minHeight: 480,
     // what the window is until the page paints: the loading screen's own background (index.html),
     // which is `--bg` of the palette the OS asks for
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1311' : '#f4f6f4',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#151617' : '#d9dcde',
     title: 'Hamster Desk',
     // the packaged exe carries the icon itself (build.win.icon); a dev run is plain electron.exe
     ...(app.isPackaged ? {} : { icon: join(__dirname, '../../build/icon.png') }),
@@ -580,7 +583,15 @@ function startWatchers(): void {
     // a capture run asks nothing — a blind screenshot must not spawn claudes under the user's logins
     usageQuery = new UsageQuerier({ accounts: () => withEmails(loadProfiles()).list.map((p) => ({ id: p.id, dir: p.dir, loggedIn: !!p.email })) })
     usageQuery.on('usage', (u) => emitDesk({ kind: 'usage_windows', ...u }))
-    if (!process.env.HAMSTER_CAPTURE) usageQuery.start()
+    // the same query also brings the models each account can pick (electron/model-catalog.ts); the
+    // last answer is on disk, so the menu does not wait for this one
+    const known = loadCatalogs()
+    for (const c of Object.values(known)) emitDesk({ kind: 'models', ...c })
+    usageQuery.on('models', (c: ModelCatalog) => {
+      storeCatalog(c)
+      emitDesk({ kind: 'models', ...c })
+    })
+    if (!process.env.HAMSTER_CAPTURE) usageQuery.start(Object.keys(known).length === 0)
   })
 
   step('five-hour', () => {
@@ -604,7 +615,10 @@ function startWatchers(): void {
 
   step('version', () => {
     const version = (force = false): void => {
-      void checkVersion(force).then((v) => emitDesk({ kind: 'version', ...v }))
+      void checkVersion(force).then((v) => {
+        emitDesk({ kind: 'version', ...v })
+        askModelsOf(v.current)
+      })
     }
     version()
     setInterval(() => version(), 60 * 60 * 1000)
@@ -709,15 +723,19 @@ handle('pty:create', (_e, cols: number, rows: number, cwd?: string, profileId?: 
     if (process.env.HAMSTER_CAPTURE) console.log(`[waiting] screen pty=${handle.id} ${reason}`)
     waitingGate.waiting(handle.id, reason)
   })
+  const output = new OutputBatch((chunks) => {
+    send('pty:data', handle.id, chunks.join(''))
+    for (const part of scanParts(chunks)) detector.feed(part)
+  })
   const handle = spawnPty(
     cols,
     rows,
     (data) => {
-      send('pty:data', handle.id, data)
-      detector.feed(data)
+      output.push(data)
       ptyLog(data)
     },
     (code) => {
+      output.flush() // its last words come before the word that it has ended
       ptys.delete(handle.id)
       ptyProfile.delete(handle.id)
       waitingGate.forget(handle.id)
@@ -865,9 +883,24 @@ handle('statusline:state', (_e, profileId?: string) => statusLineState(configDir
 handle('statusline:install', (_e, profileId?: string) => statusLineChange(profileId, installStatusLine))
 handle('statusline:uninstall', (_e, profileId?: string) => statusLineChange(profileId, uninstallStatusLine))
 
+/**
+ * Another Claude Code than the one that gave the model lists is installed now — an update, most
+ * often, and a new CLI is how new models arrive. Asked once per version, not on every check: an
+ * account whose query fails would otherwise be asked again and again.
+ */
+let modelsAskedFor: string | null = null
+function askModelsOf(cli: string | null): void {
+  if (!cli || cli === modelsAskedFor || process.env.HAMSTER_CAPTURE) return
+  const lists = Object.values(loadCatalogs())
+  if (lists.length === 0 || lists.every((c) => c.cliVersion === cli)) return
+  modelsAskedFor = cli
+  void usageQuery?.refresh()
+}
+
 handle('version:check', async (_e, force?: boolean) => {
   const v = await checkVersion(force === true)
   emitDesk({ kind: 'version', ...v })
+  askModelsOf(v.current)
   return v
 })
 
@@ -1036,6 +1069,7 @@ handle('fs:list', async (_e, p: string) => {
 })
 
 /** Which of these folders are still there — the recent list greys out the ones that are gone. */
+handle('process:alive', (_e, pid: unknown) => typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && processAlive(pid))
 handle('fs:exists', async (_e, paths: unknown) => {
   const out: Record<string, boolean> = {}
   if (!Array.isArray(paths)) return out
@@ -1155,6 +1189,10 @@ handle('transcripts:list', (_e, cwd: string) =>
 
 handle('git:info', (_e, cwd: string) => gitInfo(String(cwd ?? '')))
 handle('git:diff', (_e, cwd: string, file: string) => gitDiff(String(cwd ?? ''), String(file ?? '')))
+handle('git:changes', (_e, cwd: string) => gitChanges(String(cwd ?? '')))
+handle('git:review', (_e, root: string, path: string, from: string | null, untracked: boolean) =>
+  gitReview(String(root ?? ''), String(path ?? ''), from == null ? null : String(from), untracked === true),
+)
 
 handle('app:info', () => {
   let debugPrefs: Record<string, unknown> | null = null

@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { DELEGATION_MODELS, DELEGATION_PRESETS, EFFORT_LEVELS, type DelegationConfig, type DelegationEffort, type DelegationFileState, type DelegationModel, type DelegationPreset, type DelegationState } from '../shared/events'
+import { DELEGATION_PRESETS, tierLadder, type DelegationConfig, type DelegationFileState, type DelegationPreset, type DelegationState } from '../shared/events'
 import { linkTarget, writeFileAtomic } from './atomic-write'
 import { tr } from './lang'
+import { aliasesOf, loadCatalogs } from './model-catalog'
 import { loadUi, saveUi } from './ui-store'
 import { claudeDir } from './watcher/paths'
 
@@ -37,14 +38,22 @@ const PRESETS = DELEGATION_PRESETS
 export const DEFAULT_DELEGATION: DelegationConfig = { on: true, preset: 'when-needed', custom: '', model: 'inherit', effort: 'inherit' }
 
 /**
+ * A model alias or an effort level: one lower-case word. Which words there are is the CLI's to say
+ * (electron/model-catalog.ts) and changes with it, so this only makes sure that what goes into
+ * somebody's CLAUDE.md is a word — the menu offers nothing the CLI did not name.
+ */
+const WORD_RE = /^[a-z]{2,20}$/
+const word = (v: unknown, fallback: string): string => (typeof v === 'string' && WORD_RE.test(v) ? v : fallback)
+
+/**
  * Whatever ui.json holds, made into a config. A `cap` (how many sub-agents at once, 0.1.16–0.1.18)
  * in an older file is simply not read — nothing of it survives into the result.
  */
 export function sanitizeConfig(raw: unknown): DelegationConfig {
   const c = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof DelegationConfig, unknown>>
   const preset = PRESETS.some((p) => p.id === c.preset) ? (c.preset as DelegationPreset) : DEFAULT_DELEGATION.preset
-  const model = (DELEGATION_MODELS as readonly unknown[]).includes(c.model) ? (c.model as DelegationModel) : DEFAULT_DELEGATION.model
-  const effort = c.effort === 'inherit' || (EFFORT_LEVELS as readonly unknown[]).includes(c.effort) ? (c.effort as DelegationEffort) : DEFAULT_DELEGATION.effort
+  const model = word(c.model, DEFAULT_DELEGATION.model)
+  const effort = word(c.effort, DEFAULT_DELEGATION.effort)
   return {
     on: c.on === undefined ? DEFAULT_DELEGATION.on : c.on === true,
     preset,
@@ -84,7 +93,7 @@ export function blockFor(c: DelegationConfig): string {
     body.push(`- ${b.lines[c.preset]}`)
   }
   // the Agent tool's `model` / `effort` options, spelled out; `inherit` is the CLI's own default and says nothing
-  if (c.model === 'lower') body.push(`- ${b.modelLower}`)
+  if (c.model === 'lower') body.push(`- ${b.modelLower(tierLadder(aliasesOf(Object.values(loadCatalogs()))).map((step) => step.join('→')).join(', '))}`)
   else if (c.model !== 'inherit') body.push(`- ${b.model(c.model)}`)
   if (c.effort !== 'inherit') body.push(`- ${b.effort(c.effort)}`)
   return [START, owner, b.heading, ...body, END].join('\n')

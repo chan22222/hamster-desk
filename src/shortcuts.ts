@@ -102,6 +102,12 @@ export function useGlobalShortcuts(): void {
           s.toggleMini()
           return
         }
+        if (key === 'g') {
+          // `g` for git, as in VS Code: the uncommitted changes, wherever the focus is
+          e.preventDefault()
+          s.setPrefs({ showReview: !s.prefs.showReview })
+          return
+        }
         // Ctrl+Shift+= is how a lot of keyboards produce Ctrl++
         if (key === '+') {
           e.preventDefault()

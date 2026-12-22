@@ -25,11 +25,11 @@ export type TermSearcher = SearchAddon
  * stays 5:1 on it), the current match on Claude's own #d97757 with a light border.
  */
 const DECORATIONS = {
-  matchBackground: '#8a4a30',
+  matchBackground: '#4d4210',
   matchOverviewRuler: '#8a4a30',
-  activeMatchBackground: '#d97757',
-  activeMatchBorder: '#e3eade',
-  activeMatchColorOverviewRuler: '#d97757',
+  activeMatchBackground: '#7a5e00',
+  activeMatchBorder: '#ffc400',
+  activeMatchColorOverviewRuler: '#ffc400',
 }
 
 export function searchOptions(caseSensitive: boolean, incremental: boolean): Parameters<SearchAddon['findNext']>[1] {

@@ -10,6 +10,7 @@ import type {
   DirEntry,
   FileEntry,
   FiveHourState,
+  GitChanges,
   GitDiff,
   GitInfo,
   NotifyRequest,
@@ -53,6 +54,8 @@ export interface DeskBridge {
    * is not on disk. The page asks this instead of letting Chromium open the file in its place.
    */
   pathForFile(file: File): string
+  /** whether the process is there this moment; the session list only hears of an end a couple of seconds later */
+  processAlive(pid: number): Promise<boolean>
   pty: {
     /** `profileId` = the account the shell runs under (its `CLAUDE_CONFIG_DIR`); none = the default one */
     create(cols: number, rows: number, cwd?: string, profileId?: string): Promise<PtyInfo>
@@ -166,6 +169,13 @@ export interface DeskBridge {
   git: {
     info(cwd: string): Promise<GitInfo>
     diff(cwd: string, file: string): Promise<GitDiff>
+    /** every uncommitted file of the repository `cwd` is in, wherever in it that is */
+    changes(cwd: string): Promise<GitChanges>
+    /**
+     * one of those files against HEAD, staged and unstaged together; `root`, `path` and `from` as
+     * `changes` gave them, `untracked` for its status. A path that leads out of the repository is an `error`
+     */
+    review(root: string, path: string, from: string | null, untracked: boolean): Promise<GitDiff>
   }
   info(): Promise<{
     version: string
@@ -227,6 +237,7 @@ const bridge: DeskBridge = {
   },
   backlog: (after) => ipcRenderer.invoke('desk:backlog', after),
   sessions: () => ipcRenderer.invoke('desk:sessions'),
+  processAlive: (pid) => ipcRenderer.invoke('process:alive', pid),
   pathForFile: (file) => {
     try {
       return webUtils.getPathForFile(file)
@@ -320,6 +331,8 @@ const bridge: DeskBridge = {
   git: {
     info: (cwd) => ipcRenderer.invoke('git:info', cwd),
     diff: (cwd, file) => ipcRenderer.invoke('git:diff', cwd, file),
+    changes: (cwd) => ipcRenderer.invoke('git:changes', cwd),
+    review: (root, path, from, untracked) => ipcRenderer.invoke('git:review', root, path, from, untracked),
   },
   info: () => ipcRenderer.invoke('app:info'),
   onDebugType: (cb) => onDebugType(cb),

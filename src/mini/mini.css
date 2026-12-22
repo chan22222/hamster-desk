@@ -27,7 +27,6 @@
   flex: none;
   padding: 0 4px 0 9px;
   background: var(--surface);
-  border-top: 1px solid var(--line);
   font-size: 11px;
   color: var(--text-2);
   /* the mini window has no title bar of its own, so this line is the one place to grab it by */
@@ -42,7 +41,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
-  font-weight: 500;
+  font-weight: 600;
 }
 /* the finished turn takes the title's place for a few seconds — mini has no room for a toast */
 .mini-bar .mb-title.is-turn { color: var(--accent); font-weight: 600; }
@@ -64,13 +63,12 @@
   align-items: center;
   justify-content: center;
   height: 20px;
-  min-width: 22px;
-  padding: 0 6px;
+  min-width: 26px;
+  padding: 0 9px;
   flex: none;
-  border-radius: var(--radius);
   color: var(--text-2);
   font-size: 11px;
 }
-.mini-bar .mb-btn:hover { background: var(--surface-2); color: var(--text); }
-.mini-bar .mb-btn[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); }
+.mini-bar .mb-btn:hover { --slab: var(--fill); color: var(--text); }
+.mini-bar .mb-btn[aria-pressed='true'] { --slab: var(--sel); color: var(--on-sel); }
 .mini-bar .mb-exit { font-size: 12px; }
